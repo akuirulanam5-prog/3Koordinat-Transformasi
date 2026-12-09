@@ -1,0 +1,32 @@
+name: Bug Report
+description: Laporkan kesalahan teknis atau crash pada QELHORA
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Jelaskan masalah yang terjadi secara jelas.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Buka QELHORA
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: QELHORA Diagnostics (from Help -> Report an Issue)
+      description: Tempelkan ringkasan diagnostik non-sensitif atau lampirkan QELHORA_Diagnostics.zip.

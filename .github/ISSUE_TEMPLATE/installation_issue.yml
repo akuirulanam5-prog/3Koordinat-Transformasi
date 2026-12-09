@@ -1,0 +1,18 @@
+name: Installation Issue
+description: Laporkan masalah instalasi, upgrade, atau uninstall Windows Installer QELHORA
+title: "[Install]: "
+labels: ["installation"]
+body:
+  - type: input
+    id: installer_version
+    attributes:
+      label: Installer File & Version
+      placeholder: "QELHORA-Setup-2.2.0.exe"
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Windows Version & Error Details
+    validations:
+      required: true

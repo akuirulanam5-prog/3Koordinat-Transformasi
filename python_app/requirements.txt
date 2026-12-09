@@ -1,0 +1,19 @@
+# Koordinat Bola Langit — Python 3.10.x Desktop Stack
+# Single Qt binding policy: PySide6 ONLY (no PyQt5 / PyQt6)
+
+PySide6>=6.7.0,<6.10.0
+vtk>=9.3.0,<9.5.0
+pyvista>=0.44.0,<0.47.0
+pyvistaqt>=0.11.0
+qtpy>=2.4.1
+numpy>=1.26.0,<2.3.0
+scipy>=1.13.0,<1.16.0
+astropy>=6.1.0,<7.0.0
+sympy>=1.13.0,<1.15.0
+skyfield>=1.49
+matplotlib>=3.8.0,<3.11.0
+reportlab>=4.2.0
+Pillow>=10.3.0
+pytest>=8.2.0
+pytest-qt>=4.4.0
+pyinstaller>=6.10.0

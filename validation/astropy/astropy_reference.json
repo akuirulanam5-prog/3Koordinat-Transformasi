@@ -1,0 +1,104 @@
+{
+  "astropy_version": "6.1.7",
+  "cases": [
+    {
+      "name": "Surabaya_2026-11-10_01UT",
+      "jd_utc": 2461354.5416666665,
+      "astropy_gmst_deg": 64.20926535672389,
+      "meeus_gmst_deg": 64.20955455722287,
+      "gmst_diff_seconds_of_time": 0.0694,
+      "astropy_gast_deg": 64.2112790466299,
+      "astropy_lst_deg": 176.9449207097982,
+      "astropy_alt_deg": 20.030841953417276,
+      "astropy_az_deg": 115.64374231506645,
+      "astropy_ecl_lon_deg": 250.5059558320746,
+      "astropy_ecl_lat_deg": -4.574440729773709
+    },
+    {
+      "name": "Jakarta_2026-06-21_05UT",
+      "jd_utc": 2461212.7083333335,
+      "astropy_gmst_deg": 344.4119345066654,
+      "meeus_gmst_deg": 344.4119024137035,
+      "gmst_diff_seconds_of_time": -0.0077,
+      "astropy_gast_deg": 344.41392573305285,
+      "astropy_lst_deg": 91.26392572952274,
+      "astropy_alt_deg": 60.39621037343812,
+      "astropy_az_deg": 358.39469832155254,
+      "astropy_ecl_lon_deg": 90.36658357622761,
+      "astropy_ecl_lat_deg": 0.004161698349577455
+    },
+    {
+      "name": "Greenwich_2025-03-20_12UT",
+      "jd_utc": 2460755.0,
+      "astropy_gmst_deg": 358.2730450237782,
+      "meeus_gmst_deg": 358.27288656588644,
+      "gmst_diff_seconds_of_time": -0.038,
+      "astropy_gast_deg": 358.2732218666081,
+      "astropy_lst_deg": 358.273221863316,
+      "astropy_alt_deg": 38.63239819247143,
+      "astropy_az_deg": 177.38130079596291,
+      "astropy_ecl_lon_deg": 0.3473155446207809,
+      "astropy_ecl_lat_deg": 0.0002930229041344961
+    },
+    {
+      "name": "MaunaKea_2026-01-15_06UT",
+      "jd_utc": 2461055.75,
+      "astropy_gmst_deg": 204.70661959085803,
+      "meeus_gmst_deg": 204.7063336148858,
+      "gmst_diff_seconds_of_time": -0.0686,
+      "astropy_gast_deg": 204.70822793167744,
+      "astropy_lst_deg": 49.240127928242934,
+      "astropy_alt_deg": 49.402248788124844,
+      "astropy_az_deg": 102.1137856452128,
+      "astropy_ecl_lon_deg": 89.12544694224287,
+      "astropy_ecl_lat_deg": -16.024302811600723
+    }
+  ],
+  "ephemeris_checks": [
+    {
+      "body": "sun",
+      "astropy_ra_h": 5.963128524559738,
+      "astropy_dec_deg": 23.436010849172423,
+      "astropy_alt_deg": 60.378716751842845,
+      "astropy_az_deg": 357.3789910197063,
+      "astropy_ecl_lon_deg": 89.86445671388033,
+      "astropy_ecl_lat_deg": -3.895013080750992e-05
+    },
+    {
+      "body": "moon",
+      "astropy_ra_h": 11.469626103503337,
+      "astropy_dec_deg": 2.0878033043885664,
+      "astropy_alt_deg": 8.610653412909327,
+      "astropy_az_deg": 87.08948350744701,
+      "astropy_ecl_lon_deg": 171.4246160050675,
+      "astropy_ecl_lat_deg": -1.7028100669152602
+    },
+    {
+      "body": "mars",
+      "astropy_ra_h": 3.4605418313796465,
+      "astropy_dec_deg": 18.411768121445025,
+      "astropy_alt_deg": 44.34447721590927,
+      "astropy_az_deg": 303.4822441184602,
+      "astropy_ecl_lon_deg": 54.54404570287055,
+      "astropy_ecl_lat_deg": -0.4131687881772687
+    },
+    {
+      "body": "jupiter",
+      "astropy_ra_h": 7.992459547332331,
+      "astropy_dec_deg": 21.035925752184138,
+      "astropy_alt_deg": 50.677309724329774,
+      "astropy_az_deg": 45.621042224971234,
+      "astropy_ecl_lon_deg": 118.08802254862663,
+      "astropy_ecl_lat_deg": 0.4290118638593843
+    },
+    {
+      "body": "saturn",
+      "astropy_ra_h": 0.8779249648433547,
+      "astropy_dec_deg": 3.0997429282340883,
+      "astropy_alt_deg": 11.801327758241447,
+      "astropy_az_deg": 274.62685611790164,
+      "astropy_ecl_lon_deg": 13.693996095917154,
+      "astropy_ecl_lat_deg": -2.341790156689354
+    }
+  ]
+}

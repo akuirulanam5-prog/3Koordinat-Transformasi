@@ -1,0 +1,43 @@
+# QELHORA (.gitignore) — Clean Scientific Repository Hygiene
+
+# Python environments & caches
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Build & Packaging artifacts (Installers distributed via GitHub Releases, NEVER in Git history)
+python_app/build/
+python_app/dist/
+release/*.exe
+installer/output/
+installer/stage/
+*.spec.bak
+
+# Local AI agent skills cache (not part of product distribution)
+.agents/
+
+# Large external ephemeris binary (auto-fetched by setup-env & release-windows.yml)
+python_app/assets/ephemeris/*.bsp
+
+# Third-party copyrighted reference textbooks (local study reference only)
+Referensi/
+Contoh apk/
+
+# Legacy Node / Tauri build artifacts
+node_modules/
+dist/
+src-tauri/target/
+
+# Logs, local settings, secrets & temporary files
+*.log
+.env
+.env.*
+*.secret
+*.tmp
+.DS_Store
+Thumbs.db

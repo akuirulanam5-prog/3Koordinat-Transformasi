@@ -517,7 +517,7 @@ def populate_celestial_scene(
                             continue
                         p_h = pts[idx_h]
                         h_coords.append(p_h)
-                        add_label(p_h, f"{h:02d}", 1.055)
+                        add_label(p_h, str(h), 1.055)
                 if h_coords:
                     plotter.add_points(np.asarray(h_coords), color=tr.color_hex, point_size=5.0, render_points_as_spheres=True, name=f"trk_hrs_{bid}")
 
@@ -541,35 +541,54 @@ def populate_celestial_scene(
         _add_arrow(plotter, v_nep, COLOR_ECLIPTIC, length=0.55, tip_radius=0.022, shaft_radius=0.008, name="norm_ecl")
 
     # =========================================================================
-    # 6. ASTRONOMICAL OBJECTS (Sun, Moon with Phase, Planets + Saturn Ring)
+    # 6. ASTRONOMICAL OBJECTS (Clean 3D Meshes Positioned via Actor Transform for 60 FPS Scrubbing)
     # =========================================================================
+    dynamic_actors: Dict[str, List[object]] = {}
     for body in state.bodies:
         if not state.visible_bodies.get(body.body_id, False):
             continue
         pos = _body_vec_in_frame(body, view_frame) * 0.995
-        is_sel = state.selected_object_id == body.body_id
-        rad = body.visual_radius * (1.28 if is_sel else 1.0)
+        rad = body.visual_radius
+        actors_for_body: List[object] = []
 
         if body.body_id == "Moon" and body.moon_phase is not None:
             sun_dir_view = _to_view_frame(body.moon_phase.sun_direction_in_eq, "equatorial", view_frame, res)
-            _add_moon_with_phase(plotter, pos, rad, sun_dir_view, max(16, sres // 2), f"body_{body.body_id}")
+            # Build centered at origin and move via actor.SetPosition for instant 60 FPS updates
+            moon = pv.Sphere(radius=rad, center=(0.0, 0.0, 0.0), theta_resolution=max(16, sres // 2), phi_resolution=max(16, sres // 2))
+            normals = moon.points
+            norms = np.linalg.norm(normals, axis=1, keepdims=True)
+            normals = normals / np.where(norms < 1e-12, 1.0, norms)
+            ndotl = np.clip(normals @ normalize_vector(sun_dir_view), -1.0, 1.0)
+            lit_factor = np.clip((ndotl + 0.08) / 0.22, 0.0, 1.0)
+            rgb = np.zeros((len(lit_factor), 3), dtype=np.uint8)
+            rgb[:, 0] = np.clip(35 + lit_factor * (236 - 35), 0, 255).astype(np.uint8)
+            rgb[:, 1] = np.clip(42 + lit_factor * (239 - 42), 0, 255).astype(np.uint8)
+            rgb[:, 2] = np.clip(56 + lit_factor * (244 - 56), 0, 255).astype(np.uint8)
+            moon.point_data["moon_rgb"] = rgb
+            act = plotter.add_mesh(moon, scalars="moon_rgb", rgb=True, ambient=0.85, diffuse=0.25, specular=0.05, smooth_shading=True, name="body_Moon")
+            act.SetPosition(float(pos[0]), float(pos[1]), float(pos[2]))
+            actors_for_body.append(act)
         elif body.body_id == "Sun":
-            sun_mesh = pv.Sphere(radius=rad, center=tuple(pos), theta_resolution=max(18, sres // 2), phi_resolution=max(18, sres // 2))
-            plotter.add_mesh(sun_mesh, color=body.color_hex, ambient=0.95, diffuse=0.2, smooth_shading=True, name="body_Sun")
-            halo = pv.Sphere(radius=rad * 1.42, center=tuple(pos), theta_resolution=14, phi_resolution=14)
-            plotter.add_mesh(halo, color="#FDE047", opacity=0.22, smooth_shading=True, pickable=False, name="body_Sun_halo")
+            # Clean, solid golden-yellow Sun sphere — NO halo or wireframe wrapper!
+            sun_mesh = pv.Sphere(radius=rad, center=(0.0, 0.0, 0.0), theta_resolution=max(18, sres // 2), phi_resolution=max(18, sres // 2))
+            act = plotter.add_mesh(sun_mesh, color=body.color_hex, ambient=0.95, diffuse=0.25, smooth_shading=True, name="body_Sun")
+            act.SetPosition(float(pos[0]), float(pos[1]), float(pos[2]))
+            actors_for_body.append(act)
         else:
-            b_mesh = pv.Sphere(radius=rad, center=tuple(pos), theta_resolution=max(14, sres // 2), phi_resolution=max(14, sres // 2))
-            plotter.add_mesh(b_mesh, color=body.color_hex, smooth_shading=True, specular=0.25, name=f"body_{body.body_id}")
+            b_mesh = pv.Sphere(radius=rad, center=(0.0, 0.0, 0.0), theta_resolution=max(14, sres // 2), phi_resolution=max(14, sres // 2))
+            act = plotter.add_mesh(b_mesh, color=body.color_hex, smooth_shading=True, specular=0.25, name=f"body_{body.body_id}")
+            act.SetPosition(float(pos[0]), float(pos[1]), float(pos[2]))
+            actors_for_body.append(act)
             if body.has_rings:
-                ring = pv.Disc(center=tuple(pos), inner=rad * 1.35, outer=rad * 2.15, normal=(0.35, 0.25, 0.90), r_res=1, c_res=32)
-                plotter.add_mesh(ring, color="#E5D3A3", opacity=0.72, pickable=False, name="body_Saturn_ring")
+                ring = pv.Disc(center=(0.0, 0.0, 0.0), inner=rad * 1.35, outer=rad * 2.15, normal=(0.35, 0.25, 0.90), r_res=1, c_res=32)
+                ract = plotter.add_mesh(ring, color="#E5D3A3", opacity=0.72, pickable=False, name="body_Saturn_ring")
+                ract.SetPosition(float(pos[0]), float(pos[1]), float(pos[2]))
+                actors_for_body.append(ract)
 
-        if is_sel:
-            sel_ring = pv.Sphere(radius=rad * 1.55, center=tuple(pos), theta_resolution=14, phi_resolution=14)
-            plotter.add_mesh(sel_ring, color="#FFFFFF", style="wireframe", opacity=0.65, pickable=False, name=f"sel_{body.body_id}")
-
+        dynamic_actors[body.body_id] = actors_for_body
         add_label(pos, body.name_id, 1.08)
+
+    plotter._kbs_dynamic_actors = dynamic_actors  # type: ignore[attr-defined]
 
     # =========================================================================
     # 7. MEASUREMENT LAB OVERLAY

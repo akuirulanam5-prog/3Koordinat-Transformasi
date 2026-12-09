@@ -107,6 +107,7 @@ class ObjectsPanel(QWidget):
         root.addWidget(scroll, 1)
 
         state.calculation_updated.connect(self.refresh)
+        state.fast_positions_updated.connect(self.refresh)
         state.objects_updated.connect(self.refresh)
         state.daily_motion_updated.connect(self.refresh)
         self.refresh()

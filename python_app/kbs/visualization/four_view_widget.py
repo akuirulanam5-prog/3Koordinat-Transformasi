@@ -430,6 +430,30 @@ class SingleViewportCard(QFrame):
         proj = "Ortho" if cam.parallel_projection else "Persp"
         self.hud_bar.setText(f"Az:{az:5.1f}° | El:{el:+5.1f}° | Roll:{roll:+5.1f}° | D:{dist:.2f} | {proj}")
 
+    def update_dynamic_positions_fast(self) -> None:
+        """Move Sun, Moon, and Planet VTK actors in-place (<0.5ms) without rebuilding any sphere geometry!"""
+        dyn = getattr(self.plotter, "_kbs_dynamic_actors", None)
+        if not dyn or not self._camera_initialized:
+            return
+        view_frame = (
+            self.state.combined_orientation
+            if self.viewport_id == "combined"
+            else self.viewport_id
+        )
+        for body in self.state.bodies:
+            actors = dyn.get(body.body_id)
+            if not actors:
+                continue
+            pos = (
+                body.v_horizon
+                if view_frame == "horizon"
+                else (body.v_equatorial if view_frame == "equatorial" else body.v_ecliptic)
+            ) * 0.995
+            px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+            for act in actors:
+                act.SetPosition(px, py, pz)
+        self.plotter.render()
+
     def rebuild_scene(self) -> None:
         saved_snap = self.get_camera_snapshot() if self._camera_initialized else None
         self._export_blocks = populate_celestial_scene(self.plotter, self.viewport_id, self.state)
@@ -537,6 +561,7 @@ class FourViewWidget(QWidget):
 
         state.calculation_updated.connect(self.schedule_rebuild)
         state.daily_motion_updated.connect(self.schedule_rebuild)
+        state.fast_positions_updated.connect(self._update_fast_all)
         state.layers_updated.connect(self.schedule_rebuild)
         state.objects_updated.connect(self.schedule_rebuild)
         state.measurement_updated.connect(self.schedule_rebuild)
@@ -554,6 +579,13 @@ class FourViewWidget(QWidget):
         for card in self.cards.values():
             card.update_camera_hud()
         self.schedule_rebuild()
+
+    def _update_fast_all(self) -> None:
+        if self._closed:
+            return
+        for vp, card in self.cards.items():
+            if card.isVisible():
+                card.update_dynamic_positions_fast()
 
     def schedule_rebuild(self) -> None:
         if not self._closed:

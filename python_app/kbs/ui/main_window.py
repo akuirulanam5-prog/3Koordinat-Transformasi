@@ -106,17 +106,20 @@ class MainWindow(QMainWindow):
         if icon_path is not None and icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
-        # Main horizontal splitter: Left Input | Center (3D + Daily Motion Chart) | Right Inspector Tabs
+        # Main horizontal splitter: smooth non-opaque resize so VTK OpenGL windows never stutter/jump!
         self.splitter = QSplitter(Qt.Horizontal, self)
-        self.splitter.setHandleWidth(4)
+        self.splitter.setHandleWidth(5)
+        self.splitter.setOpaqueResize(False)
+        self.splitter.setChildrenCollapsible(False)
 
         self.input_panel = InputPanel(self.state, self)
-        self.input_panel.setMinimumWidth(295)
-        self.input_panel.setMaximumWidth(410)
+        self.input_panel.setMinimumWidth(260)
 
         # Center vertical splitter: Top Four-View 3D + Learning Bar | Bottom Interactive PyQtGraph Chart
         self.center_splitter = QSplitter(Qt.Vertical, self)
-        self.center_splitter.setHandleWidth(4)
+        self.center_splitter.setHandleWidth(5)
+        self.center_splitter.setOpaqueResize(False)
+        self.center_splitter.setChildrenCollapsible(False)
 
         top_3d_box = QWidget(self)
         top_vl = QVBoxLayout(top_3d_box)
@@ -140,8 +143,7 @@ class MainWindow(QMainWindow):
 
         # Right Tabbed Scientific Inspector
         self.right_tabs = QTabWidget(self)
-        self.right_tabs.setMinimumWidth(330)
-        self.right_tabs.setMaximumWidth(480)
+        self.right_tabs.setMinimumWidth(280)
 
         self.inspector_panel = InspectorPanel(self.state, self)
         self.formula_panel = FormulaPanel(self.state, self)
@@ -358,7 +360,7 @@ class MainWindow(QMainWindow):
 
         m_help.addSeparator()
         a_upd = QAction("Check for Updates...", self)
-        a_upd.triggered.connect(self.open_update_dialog)
+        a_upd.triggered.connect(lambda _c=False: self.open_update_dialog())
         m_help.addAction(a_upd)
 
         a_wn = QAction("Release Notes / What's New", self)
@@ -388,6 +390,23 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         self.main_toolbar = tb
         self.addToolBar(tb)
+
+        # Dedicated Left & Right Sidebar Toggle Buttons
+        self.btn_toggle_left = QPushButton("◧ Panel Kiri")
+        self.btn_toggle_left.setCheckable(True)
+        self.btn_toggle_left.setChecked(True)
+        self.btn_toggle_left.setToolTip("Buka atau tutup sidebar kiri")
+        self.btn_toggle_left.toggled.connect(self.input_panel.setVisible)
+        tb.addWidget(self.btn_toggle_left)
+
+        self.btn_toggle_right = QPushButton("◨ Panel Kanan")
+        self.btn_toggle_right.setCheckable(True)
+        self.btn_toggle_right.setChecked(True)
+        self.btn_toggle_right.setToolTip("Buka atau tutup sidebar kanan")
+        self.btn_toggle_right.toggled.connect(self.right_tabs.setVisible)
+        tb.addWidget(self.btn_toggle_right)
+
+        tb.addSeparator()
 
         for ws_id, ws_lbl in (
             ("transform", "Transform"),
@@ -524,12 +543,14 @@ class MainWindow(QMainWindow):
             dlg.exec()
 
     def open_update_dialog(self, preloaded: Optional[UpdateCheckResult] = None) -> None:
+        if not isinstance(preloaded, UpdateCheckResult):
+            preloaded = None
         dlg = UpdateDialog(self.settings_mgr, preloaded_result=preloaded, on_request_app_close=self.close, parent=self)
         dlg.exec()
 
     def open_about_dialog(self) -> None:
         dlg = AboutQelhoraDialog(
-            on_check_updates=self.open_update_dialog,
+            on_check_updates=lambda _c=False: self.open_update_dialog(),
             on_open_manual=self.open_user_manual,
             on_open_licenses=lambda: open_local_doc("Third-Party Licenses", "THIRD_PARTY_LICENSES.md", "# Third-Party Licenses\n\nPySide6 (LGPLv3), PyVista (MIT), VTK (BSD-3), NumPy/SciPy (BSD-3), Skyfield (MIT), ReportLab (BSD), PyQtGraph (MIT).", self),
             parent=self,

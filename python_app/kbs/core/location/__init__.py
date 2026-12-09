@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 import urllib.request
@@ -218,19 +219,81 @@ def _try_ip_geolocation(timeout_sec: float = 4.0) -> Optional[Dict[str, object]]
     return None
 
 
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def reverse_geocode_location(lat: float, lon: float, allow_network: bool = True) -> Tuple[str, str, str]:
+    """Resolve human-readable (place_name, city, country) from exact (latitude, longitude).
+
+    1. Tries OpenStreetMap Nominatim reverse geocoding (when online & allowed) to get exact City/Regency, State, Country.
+    2. Falls back cleanly to nearest city in offline World Capitals database via Haversine distance.
+    """
+    if allow_network:
+        url = (
+            f"https://nominatim.openstreetmap.org/reverse?format=jsonv2"
+            f"&lat={lat:.6f}&lon={lon:.6f}&zoom=10&addressdetails=1&accept-language=id,en"
+        )
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "QELHORA-Astronomy/2.2.1 (https://github.com/akuirulanam5-prog/Koordinat)"},
+            )
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            addr = data.get("address") or {}
+            city = (
+                addr.get("city")
+                or addr.get("town")
+                or addr.get("county")
+                or addr.get("municipality")
+                or addr.get("village")
+                or addr.get("state_district")
+                or addr.get("state")
+                or ""
+            )
+            state = addr.get("state") or ""
+            country = addr.get("country") or ""
+            parts = [p for p in (city, state if state and state != city else "", country) if p]
+            if parts:
+                return ", ".join(parts), city or state, country
+        except Exception:
+            pass
+
+    # Offline Haversine fallback to nearest world capital
+    best_e: Optional[CapitalEntry] = None
+    best_d = 1e9
+    for e in load_world_capitals():
+        d = _haversine_km(lat, lon, e.latitude, e.longitude)
+        if d < best_d:
+            best_d = d
+            best_e = e
+    if best_e is not None:
+        if best_d < 35.0:
+            return f"{best_e.capital}, {best_e.country}", best_e.capital, best_e.country
+        return f"Dekat {best_e.capital}, {best_e.country} (~{best_d:.0f} km)", best_e.capital, best_e.country
+    return f"Koordinat ({lat:+.4f}°, {lon:+.4f}°)", "", ""
+
+
 def detect_automatic_location(allow_network_fallback: bool = True) -> AutoLocationResult:
-    """Detect observer location with explicit provenance:
-    1. Windows Location Service (if OS permission granted)
-    2. IP-based Approximate Location (if network available & allowed)
+    """Detect observer location with reverse geocoding so place name matches exact (lat, lon):
+    1. Windows Location Service (if OS permission granted) + Reverse Geocoding
+    2. IP-based Approximate Location (if network available & allowed) + Reverse Geocoding
     3. Manual Fallback (graceful offline message)
     """
     win_loc = _try_windows_location_service()
     if win_loc is not None:
         lat, lon, alt, acc = win_loc
+        place_name, city, country = reverse_geocode_location(lat, lon, allow_network=allow_network_fallback)
         local_tz = datetime.now().astimezone().utcoffset()
         tz_off = round(local_tz.total_seconds() / 3600.0, 2) if local_tz else 0.0
         obs = ObserverLocation(
-            name="Lokasi Otomatis (Windows Location Service)",
+            name=place_name,
             latitude_deg=round(lat, 6),
             longitude_deg=round(lon, 6),
             elevation_m=round(alt, 1),
@@ -240,24 +303,28 @@ def detect_automatic_location(allow_network_fallback: bool = True) -> AutoLocati
             success=True,
             source="Windows Location Service",
             observer=obs,
-            country="",
-            city="Detected via OS",
+            country=country,
+            city=city or place_name,
             iana_timezone="Local OS",
             accuracy_note=f"Akurasi horizontal OS: ±{acc:.0f} m" if acc > 0 else "Windows Location Service",
-            message="Lokasi berhasil dideteksi melalui Windows Location Service.",
+            message=f"Lokasi terdeteksi: {place_name}.",
         )
 
     if allow_network_fallback:
         ip_loc = _try_ip_geolocation()
         if ip_loc is not None:
+            lat = round(float(ip_loc["lat"]), 6)
+            lon = round(float(ip_loc["lon"]), 6)
             iana_tz = str(ip_loc["tz"])
             tz_off = timezone_offset_hours(iana_tz)
-            city = str(ip_loc["city"]) or "Unknown City"
-            country = str(ip_loc["country"]) or "Unknown Country"
+            place_name, rev_city, rev_country = reverse_geocode_location(lat, lon, allow_network=True)
+            city = rev_city or str(ip_loc["city"]) or "Unknown City"
+            country = rev_country or str(ip_loc["country"]) or "Unknown Country"
+            final_name = place_name if place_name else f"{city}, {country}"
             obs = ObserverLocation(
-                name=f"{city}, {country} (IP Approx.)",
-                latitude_deg=round(float(ip_loc["lat"]), 6),
-                longitude_deg=round(float(ip_loc["lon"]), 6),
+                name=f"{final_name} (IP Approx.)",
+                latitude_deg=lat,
+                longitude_deg=lon,
                 elevation_m=10.0,
                 timezone_offset_hours=tz_off,
             )
@@ -269,7 +336,7 @@ def detect_automatic_location(allow_network_fallback: bool = True) -> AutoLocati
                 city=city,
                 iana_timezone=iana_tz,
                 accuracy_note="Perkiraan tingkat kota berbasis alamat IP (±5–50 km, bukan GPS presisi).",
-                message=f"Lokasi perkiraan terdeteksi via IP: {city}, {country}.",
+                message=f"Lokasi perkiraan terdeteksi via IP: {final_name}.",
             )
 
     return AutoLocationResult(

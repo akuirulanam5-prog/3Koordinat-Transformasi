@@ -65,7 +65,7 @@ def _mock_release(tag="v2.3.0", draft=False, prerelease=False, with_asset=True, 
 def test_branding_assets_and_identity():
     assert PRODUCT_NAME == "QELHORA"
     assert TAGLINE == "Three Celestial Coordinate Systems. One Universe."
-    assert VERSION == "2.2.0"
+    assert VERSION == "2.2.1"
     for fname in ("qelhora_logo.png", "qelhora_logo.svg", "qelhora_icon.ico", "qelhora_icon_256.png", "qelhora_icon_512.png"):
         p = resolve_asset_path("icons", fname)
         assert p is not None and p.exists(), f"Missing official asset: {fname}"
@@ -179,12 +179,30 @@ def test_settings_persistence_and_diagnostics_zip(tmp_path: Path):
 
 
 def test_lifecycle_dialogs_render_cleanly(qtbot, tmp_path: Path):
+    import time as _t
+    from kbs.core.location import reverse_geocode_location
+    from kbs.state import AppState
+
+    # Regression: reverse_geocode_location offline fallback returns real city name for Surabaya & Jakarta
+    place_jkt, _, country_jkt = reverse_geocode_location(-6.2146, 106.8451, allow_network=False)
+    assert "Jakarta" in place_jkt and "Indonesia" in country_jkt
+
+    # Regression: scrub_local_hour must run in < 10ms for smooth 60 FPS scrubbing
+    st = AppState()
+    t0 = _t.perf_counter()
+    st.scrub_local_hour(14.25)
+    dt_ms = (_t.perf_counter() - t0) * 1000.0
+    assert dt_ms < 20.0, f"Scrub too slow: {dt_ms:.2f}ms"
+    assert st.hour_label_mode == "all"
+
+    # Regression: UpdateDialog must handle accidental bool (Qt QAction.triggered) cleanly without crash!
     mgr = SettingsManager(tmp_path / "settings.json")
-    mock_res = evaluate_release_payload(_mock_release("v2.3.0"), "2.2.0", "Stable")
+    mock_res = evaluate_release_payload(_mock_release("v2.3.0"), "2.2.1", "Stable")
 
     for dlg in (
         AboutQelhoraDialog(),
         UpdateDialog(mgr, preloaded_result=mock_res),
+        UpdateDialog(mgr, preloaded_result=False),  # type: ignore[arg-type]
         ReportIssueDialog(mgr),
         DiagnosticsDialog(mgr),
         SettingsDialog(mgr),

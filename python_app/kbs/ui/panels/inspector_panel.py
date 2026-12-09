@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from kbs.core.angles import format_dms, format_hms
 from kbs.core.spherical_geometry import compute_plane_angles, solve_astronomical_triangle
 from kbs.state import AppState
+from kbs.ui.panels.collapsible import CollapsibleSection
 
 
 class InspectorPanel(QScrollArea):
@@ -49,54 +50,60 @@ class InspectorPanel(QScrollArea):
         bar.addStretch(1)
         layout.addLayout(bar)
 
-        # Horizon card
-        self.grp_hor = QGroupBox("Sistem Koordinat Horizon (SKH)")
-        g_h = QGridLayout(self.grp_hor)
+        # Horizon card (Collapsible)
+        sec_hor = CollapsibleSection("Sistem Koordinat Horizon (SKH)", expanded=True)
+        g_h = QGridLayout()
+        sec_hor.body_layout.addLayout(g_h)
         self.lbl_alt = self._mono_row(g_h, 0, "Altitude (h):")
         self.lbl_az = self._mono_row(g_h, 1, "Azimuth (A, dari Utara):")
         self.lbl_az_s = self._mono_row(g_h, 2, "Azimuth (A_S, dari Selatan):")
         self.lbl_refr = self._mono_row(g_h, 3, "Refraksi Atmosfer:")
-        layout.addWidget(self.grp_hor)
+        layout.addWidget(sec_hor)
 
-        # Equatorial card
-        self.grp_eq = QGroupBox("Sistem Koordinat Ekuatorial (SKE)")
-        g_e = QGridLayout(self.grp_eq)
+        # Equatorial card (Collapsible)
+        sec_eq = CollapsibleSection("Sistem Koordinat Ekuatorial (SKE)", expanded=True)
+        g_e = QGridLayout()
+        sec_eq.body_layout.addLayout(g_e)
         self.lbl_ra = self._mono_row(g_e, 0, "Asensio Rekta (α):")
         self.lbl_dec = self._mono_row(g_e, 1, "Deklinasi (δ):")
         self.lbl_ha = self._mono_row(g_e, 2, "Sudut Jam (H):")
         self.lbl_lst = self._mono_row(g_e, 3, "LST / LAST:")
-        layout.addWidget(self.grp_eq)
+        layout.addWidget(sec_eq)
 
-        # Ecliptic card
-        self.grp_ecl = QGroupBox("Sistem Koordinat Ekliptika (SKEk)")
-        g_ec = QGridLayout(self.grp_ecl)
+        # Ecliptic card (Collapsible)
+        sec_ecl = CollapsibleSection("Sistem Koordinat Ekliptika (SKEk)", expanded=True)
+        g_ec = QGridLayout()
+        sec_ecl.body_layout.addLayout(g_ec)
         self.lbl_lon = self._mono_row(g_ec, 0, "Bujur Ekliptika (λ):")
         self.lbl_lat = self._mono_row(g_ec, 1, "Lintang Ekliptika (β):")
         self.lbl_eps = self._mono_row(g_ec, 2, "Obliquitas (ε):")
-        layout.addWidget(self.grp_ecl)
+        layout.addWidget(sec_ecl)
 
-        # Astronomical Triangle & Dihedral Angles
-        grp_tri = QGroupBox("Segitiga Astronomis (Z–P–X) & Sudut Bidang")
-        g_t = QGridLayout(grp_tri)
+        # Astronomical Triangle & Dihedral Angles (Collapsible, default collapsed)
+        sec_tri = CollapsibleSection("Segitiga Astronomis (Z–P–X) & Sudut Bidang", expanded=False)
+        g_t = QGridLayout()
+        sec_tri.body_layout.addLayout(g_t)
         self.lbl_zdist = self._mono_row(g_t, 0, "Jarak Zenit (z = 90°−h):")
         self.lbl_pdist = self._mono_row(g_t, 1, "Jarak Kutub (p = 90°−δ):")
         self.lbl_colat = self._mono_row(g_t, 2, "Kolintang (90°−φ):")
         self.lbl_para = self._mono_row(g_t, 3, "Sudut Paralaktik (q):")
         self.lbl_dih = self._mono_row(g_t, 4, "Sudut Hor–Eq / Eq–Ekl:")
-        layout.addWidget(grp_tri)
+        layout.addWidget(sec_tri)
 
-        # Selected Object Ephemeris Metadata
-        self.grp_body = QGroupBox("Metadata Ephemeris Objek Terpilih")
-        g_b = QGridLayout(self.grp_body)
+        # Selected Object Ephemeris Metadata (Collapsible)
+        sec_body = CollapsibleSection("Metadata Ephemeris Objek Terpilih", expanded=True)
+        g_b = QGridLayout()
+        sec_body.body_layout.addLayout(g_b)
         self.lbl_body_name = self._mono_row(g_b, 0, "Objek:")
         self.lbl_body_dist = self._mono_row(g_b, 1, "Jarak:")
         self.lbl_body_extra = self._mono_row(g_b, 2, "Fase / Elongasi:")
         self.lbl_body_src = self._mono_row(g_b, 3, "Sumber Ephemeris:")
-        layout.addWidget(self.grp_body)
+        layout.addWidget(sec_body)
 
-        # Round-trip & Time validation
-        grp_qa = QGroupBox("Validasi Numerik & Waktu Astronomi")
-        g_q = QGridLayout(grp_qa)
+        # Round-trip & Time validation (Collapsible, default collapsed)
+        sec_qa = CollapsibleSection("Validasi Numerik & Waktu Astronomi", expanded=False)
+        g_q = QGridLayout()
+        sec_qa.body_layout.addLayout(g_q)
         self.lbl_jd = self._mono_row(g_q, 0, "Julian Date (JD):")
         self.lbl_gmst = self._mono_row(g_q, 1, "GMST / GAST:")
         self.lbl_rt = self._mono_row(g_q, 2, "Error Round-Trip:")
@@ -105,14 +112,25 @@ class InspectorPanel(QScrollArea):
         self.lbl_warn.setWordWrap(True)
         self.lbl_warn.setObjectName("MutedText")
         g_q.addWidget(self.lbl_warn, 4, 0, 1, 2)
-        layout.addWidget(grp_qa)
+        layout.addWidget(sec_qa)
 
         layout.addStretch(1)
         self.setWidget(container)
 
         state.calculation_updated.connect(self.refresh)
+        state.fast_positions_updated.connect(self.refresh_selected_body_fast)
         state.objects_updated.connect(self.refresh)
         self.refresh()
+
+    def refresh_selected_body_fast(self) -> None:
+        """Update selected object Horizon Alt/Az immediately during 60 FPS timeline scrubbing."""
+        if self.state.target_enabled:
+            return
+        sel = next((b for b in self.state.bodies if b.body_id == self.state.selected_object_id), None)
+        if sel is not None:
+            self.lbl_alt.setText(self._fmt_deg(sel.horizon.altitude_deg, True))
+            self.lbl_az.setText(self._fmt_deg(sel.horizon.azimuth_deg, False))
+            self.lbl_az_s.setText(self._fmt_deg(sel.horizon.azimuth_south_deg, False))
 
     @staticmethod
     def _mono_row(grid: QGridLayout, row: int, label: str) -> QLabel:

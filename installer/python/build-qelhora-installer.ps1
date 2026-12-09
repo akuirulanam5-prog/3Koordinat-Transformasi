@@ -11,7 +11,7 @@ $Spec = Join-Path $PyApp "QELHORA.spec"
 $DistDir = Join-Path $PyApp "dist\QELHORA"
 $ExePath = Join-Path $DistDir "QELHORA.exe"
 $IssPath = Join-Path $PSScriptRoot "QELHORA.iss"
-$OutInstaller = Join-Path $Root "release\QELHORA-Setup-2.2.0.exe"
+$OutInstaller = Join-Path $Root "release\QELHORA-Setup-2.2.1.exe"
 
 Write-Host "=== [1/5] Checking Python 3.10 Virtual Environment ===" -ForegroundColor Cyan
 & $VenvPy --version
@@ -47,7 +47,7 @@ if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed!" }
 
 Write-Host "=== [5/5] Generating SHA-256 Checksum Files ===" -ForegroundColor Cyan
 $hash = (Get-FileHash $OutInstaller -Algorithm SHA256).Hash.ToLower()
-"$hash  QELHORA-Setup-2.2.0.exe" | Out-File -Encoding ascii "$OutInstaller.sha256"
-"$hash  QELHORA-Setup-2.2.0.exe" | Out-File -Encoding ascii (Join-Path $Root "release\SHA256SUMS.txt")
+"$hash  QELHORA-Setup-2.2.1.exe" | Out-File -Encoding ascii "$OutInstaller.sha256"
+"$hash  QELHORA-Setup-2.2.1.exe" | Out-File -Encoding ascii (Join-Path $Root "release\SHA256SUMS.txt")
 $InstSizeMB = [math]::Round(((Get-Item $OutInstaller).Length / 1MB), 2)
 Write-Host "SUCCESS: $OutInstaller ($InstSizeMB MB) | SHA256: $hash" -ForegroundColor Green

@@ -154,9 +154,10 @@ def _detect_events(
             hc, azc = _refine_crossing(hours, alts, azs, i, rise_thresh)
             events.append(DailyEvent("sunset" if body_id == "Sun" else "set", set_lbl, hc, format_hour_hms(hc), rise_thresh, azc))
 
-    # Sun Twilights (Civil -6°, Nautical -12°, Astronomical -18°)
+    # Sun Twilights (Civil -6°, Nautical -12°, Astronomical -18°) + Golden Hour (+6°)
     if body_id == "Sun":
         twilights = (
+            (6.0, "golden_morning", "Golden Hour Pagi", "golden_evening", "Golden Hour Sore"),
             (-6.0, "civil_dawn", "Civil Dawn", "civil_dusk", "Civil Dusk"),
             (-12.0, "nautical_dawn", "Nautical Dawn", "nautical_dusk", "Nautical Dusk"),
             (-18.0, "astro_dawn", "Astronomical Dawn", "astro_dusk", "Astronomical Dusk"),

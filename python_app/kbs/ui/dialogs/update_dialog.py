@@ -44,6 +44,8 @@ class UpdateDialog(QDialog):
         super().__init__(parent)
         self.settings_mgr = settings_mgr
         self.on_request_app_close = on_request_app_close
+        if not isinstance(preloaded_result, UpdateCheckResult):
+            preloaded_result = None
         self._result: Optional[UpdateCheckResult] = preloaded_result
         self._dl_worker: Optional[UpdateDownloadWorker] = None
         self._pool = QThreadPool.globalInstance()

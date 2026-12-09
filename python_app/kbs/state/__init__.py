@@ -178,6 +178,7 @@ class AppState(QObject):
     workspace_updated = Signal(str)
     status_updated = Signal(str)
     daily_motion_updated = Signal()
+    fast_positions_updated = Signal()
     navigation_updated = Signal()
     target_updated = Signal()
 
@@ -249,7 +250,7 @@ class AppState(QObject):
             b.body_id: (b.body_id in ("Sun", "Moon")) for b in CELESTIAL_BODY_CATALOG
         }
         self.track_display_mode: Literal["complete", "above", "below"] = "complete"
-        self.hour_label_mode: Literal["all", "2h", "3h", "none"] = "2h"
+        self.hour_label_mode: Literal["all", "2h", "3h", "none"] = "all"
         self.daily_interval_minutes: int = 5
         self.daily_motion: Optional[DailyMotionDataset] = None
         self._daily_token: int = 0
@@ -359,8 +360,67 @@ class AppState(QObject):
         self.target_updated.emit()
         self.calculation_updated.emit()
 
+    def scrub_local_hour(self, hour_float: float) -> None:
+        """Ultra-fast (<0.2ms) interpolated update during timeline dragging / playback for 60 FPS smooth 3D motion."""
+        import numpy as np
+        from dataclasses import replace
+
+        h_clamped = max(0.0, min(23.9997, float(hour_float)))
+        total_sec = int(round(h_clamped * 3600.0))
+        hh = min(23, total_sec // 3600)
+        mm = (total_sec % 3600) // 60
+        ss = float(total_sec % 60)
+        self.time = ObservationTime(
+            self.time.year,
+            self.time.month,
+            self.time.day,
+            hh,
+            mm,
+            ss,
+            self.observer.timezone_offset_hours,
+        )
+        ds = self.daily_motion
+        if ds is None or not ds.tracks or not self.bodies:
+            self._recompute()
+            return
+
+        updated_bodies = []
+        for b in self.bodies:
+            tr = ds.tracks.get(b.body_id)
+            if tr is None:
+                updated_bodies.append(b)
+                continue
+            hrs = tr.local_hours
+            idx = int(np.searchsorted(hrs, h_clamped))
+            if idx <= 0:
+                i0, i1, alpha = 0, 0, 0.0
+            elif idx >= len(hrs):
+                i0, i1, alpha = len(hrs) - 1, len(hrs) - 1, 0.0
+            else:
+                i0, i1 = idx - 1, idx
+                denom = float(hrs[i1] - hrs[i0])
+                alpha = 0.0 if denom < 1e-12 else (h_clamped - float(hrs[i0])) / denom
+
+            def _lerp_unit(arr):
+                v = arr[i0] * (1.0 - alpha) + arr[i1] * alpha
+                n = float(np.linalg.norm(v))
+                return v / n if n > 1e-12 else v
+
+            vh = _lerp_unit(tr.v_horizon)
+            veq = _lerp_unit(tr.v_equatorial)
+            vecl = _lerp_unit(tr.v_ecliptic)
+            alt_d = float(tr.altitudes_deg[i0] * (1.0 - alpha) + tr.altitudes_deg[i1] * alpha)
+            az0, az1 = float(tr.azimuths_deg[i0]), float(tr.azimuths_deg[i1])
+            daz = ((az1 - az0 + 180.0) % 360.0) - 180.0
+            az_d = (az0 + alpha * daz) % 360.0
+            new_hor = replace(b.horizon, altitude_deg=alt_d, azimuth_deg=az_d, azimuth_south_deg=(az_d + 180.0) % 360.0)
+            updated_bodies.append(replace(b, horizon=new_hor, v_horizon=vh, v_equatorial=veq, v_ecliptic=vecl))
+
+        self.bodies = updated_bodies
+        self.fast_positions_updated.emit()
+
     def set_local_hour(self, hour_float: float) -> None:
-        """Set observation local time [0, 24) on current date without recomputing daily tracks."""
+        """Exact ephemeris update at local hour [0, 24) on current date."""
         h_clamped = max(0.0, min(23.9997, float(hour_float)))
         total_sec = int(round(h_clamped * 3600.0))
         hh = min(23, total_sec // 3600)

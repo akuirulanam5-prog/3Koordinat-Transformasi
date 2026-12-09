@@ -30,6 +30,7 @@ from kbs.core.astronomical_time import ObservationTime
 from kbs.core.coordinates import AdvancedCorrectionOptions, RefractionSettings
 from kbs.core.transformations import TransformationInput
 from kbs.state import AppState, EDUCATIONAL_PRESETS
+from kbs.ui.panels.collapsible import CollapsibleSection
 from kbs.ui.panels.location_widget import LocationSelectorWidget
 
 
@@ -47,18 +48,15 @@ class InputPanel(QScrollArea):
         layout.setContentsMargins(8, 8, 8, 12)
         layout.setSpacing(8)
 
-        # --- 1. 3-Mode Observer Location (Priority 3) ---
-        grp_loc = QGroupBox("Lokasi Pengamat (Otomatis / Manual / Ibu Kota Dunia)")
-        vl_loc = QVBoxLayout(grp_loc)
-        vl_loc.setContentsMargins(6, 8, 6, 6)
-        self.location_widget = LocationSelectorWidget(state, grp_loc)
-        vl_loc.addWidget(self.location_widget)
-        layout.addWidget(grp_loc)
+        # --- 1. 3-Mode Observer Location (Collapsible, default expanded) ---
+        sec_loc = CollapsibleSection("Lokasi Pengamat (Otomatis / Manual / Ibu Kota)", expanded=True)
+        self.location_widget = LocationSelectorWidget(state, sec_loc.body)
+        sec_loc.body_layout.addWidget(self.location_widget)
+        layout.addWidget(sec_loc)
 
-        # --- 2. Observation Date & Time ---
-        grp_time = QGroupBox("Tanggal & Waktu Pengamatan")
-        vl_t = QVBoxLayout(grp_time)
-        vl_t.setSpacing(5)
+        # --- 2. Observation Date & Time (Collapsible, default expanded) ---
+        sec_time = CollapsibleSection("Tanggal & Waktu Pengamatan", expanded=True)
+        vl_t = sec_time.body_layout
 
         row_date = QHBoxLayout()
         self.spn_year = QSpinBox(); self.spn_year.setRange(1900, 2100)
@@ -91,12 +89,11 @@ class InputPanel(QScrollArea):
         for b in (btn_now, btn_m1, btn_p1):
             row_tbtn.addWidget(b)
         vl_t.addLayout(row_tbtn)
-        layout.addWidget(grp_time)
+        layout.addWidget(sec_time)
 
-        # --- 3. Optional Target Coordinates (Priority 5 — Default UNCHECKED!) ---
-        grp_tgt = QGroupBox("Koordinat Target Manual (Opsional)")
-        vl_tgt = QVBoxLayout(grp_tgt)
-        vl_tgt.setSpacing(6)
+        # --- 3. Optional Target Coordinates (Collapsible, default expanded header with unchecked box) ---
+        sec_tgt = CollapsibleSection("Koordinat Target Manual (Opsional)", expanded=True)
+        vl_tgt = sec_tgt.body_layout
 
         self.chk_enable_target = QCheckBox("Enable Target Coordinates")
         self.chk_enable_target.setChecked(self.state.target_enabled)
@@ -149,12 +146,11 @@ class InputPanel(QScrollArea):
 
         self.target_body.setVisible(self.state.target_enabled)
         vl_tgt.addWidget(self.target_body)
-        layout.addWidget(grp_tgt)
+        layout.addWidget(sec_tgt)
 
-        # --- 4. 3D Navigation Stability Settings (Priority 1 E1.7) ---
-        grp_nav = QGroupBox("Stabilitas Navigasi 3D & Gizmo")
-        vl_n = QVBoxLayout(grp_nav)
-        vl_n.setSpacing(4)
+        # --- 4. 3D Navigation Stability Settings (Collapsible, default collapsed to keep sidebar compact) ---
+        sec_nav = CollapsibleSection("Stabilitas Navigasi 3D & Gizmo", expanded=False)
+        vl_n = sec_nav.body_layout
         self.chk_lock_roll = QCheckBox("Kunci Roll Kamera (Lock Roll)")
         self.chk_lock_roll.setChecked(self.state.lock_roll)
         self.chk_lock_roll.toggled.connect(self._on_nav_changed)
@@ -169,12 +165,11 @@ class InputPanel(QScrollArea):
         self.chk_hud.toggled.connect(self._on_nav_changed)
         for c in (self.chk_lock_roll, self.chk_free_rot, self.chk_gizmo, self.chk_hud):
             vl_n.addWidget(c)
-        layout.addWidget(grp_nav)
+        layout.addWidget(sec_nav)
 
-        # --- 5. Astronomical Model & Refraction ---
-        grp_model = QGroupBox("Model Astronomi & Refraksi")
-        vl_m = QVBoxLayout(grp_model)
-        vl_m.setSpacing(5)
+        # --- 5. Astronomical Model & Refraction (Collapsible, default collapsed) ---
+        sec_model = CollapsibleSection("Model Astronomi & Refraksi", expanded=False)
+        vl_m = sec_model.body_layout
         self.cmb_mode = QComboBox()
         self.cmb_mode.addItem("Basic / Edukasi (Bola Langit Ideal)", "basic")
         self.cmb_mode.addItem("Advanced / IAU (Presesi, Nutasi, GAST)", "advanced")
@@ -196,7 +191,7 @@ class InputPanel(QScrollArea):
         self.spn_temp.valueChanged.connect(self._on_adv_changed)
         row_pt.addWidget(self.spn_press); row_pt.addWidget(self.spn_temp)
         vl_m.addLayout(row_pt)
-        layout.addWidget(grp_model)
+        layout.addWidget(sec_model)
 
         layout.addStretch(1)
         self.setWidget(container)

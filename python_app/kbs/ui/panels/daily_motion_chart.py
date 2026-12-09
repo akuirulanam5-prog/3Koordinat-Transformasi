@@ -182,7 +182,7 @@ class DailyMotionChartPanel(QFrame):
         chip_scroll.setWidgetResizable(True)
         chip_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         chip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        chip_scroll.setFixedHeight(32)
+        chip_scroll.setFixedHeight(40)
         self.chip_container = QWidget()
         self.chip_layout = QHBoxLayout(self.chip_container)
         self.chip_layout.setContentsMargins(2, 2, 2, 2)

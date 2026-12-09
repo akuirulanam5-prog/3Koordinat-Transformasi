@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -143,8 +144,11 @@ class FormulaPanel(QWidget):
                     pm = pm.scaledToWidth(max_w, Qt.SmoothTransformation)
                 lbl = QLabel()
                 lbl.setPixmap(pm)
+                lbl.setMinimumHeight(pm.height() + 4)
+                lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
                 lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                 vl.addWidget(lbl)
+        box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         return box
 
     def refresh(self) -> None:
@@ -180,8 +184,9 @@ class FormulaPanel(QWidget):
         for idx, step in enumerate(steps, 1):
             card = QFrame()
             card.setObjectName("CardBox")
+            card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(8, 8, 8, 8)
+            cl.setContentsMargins(10, 9, 10, 9)
             cl.setSpacing(6)
 
             title = QLabel(f"<span style='color:#93C5FD; font-weight:700;'>{idx}. {step.title}</span>")

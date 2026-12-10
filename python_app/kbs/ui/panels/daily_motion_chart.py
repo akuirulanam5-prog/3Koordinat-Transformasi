@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import time
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -68,6 +70,7 @@ class DailyMotionChartPanel(QFrame):
 
         self.lbl_date_time = QLabel("2026-12-09  12:00:00")
         self.lbl_date_time.setObjectName("MonoValue")
+        self.lbl_date_time.setMinimumWidth(142)
         top.addWidget(self.lbl_date_time)
 
         self.btn_next_day = QPushButton("Hari ▶")
@@ -98,16 +101,38 @@ class DailyMotionChartPanel(QFrame):
 
         self.cmb_step = QComboBox()
         self.cmb_step.setObjectName("ViewportMiniCombo")
-        for lbl, mins in (("1m", 1), ("5m", 5), ("10m", 10), ("30m", 30), ("1j", 60)):
+        for lbl, mins in (
+            ("1 dtk", 1.0 / 60.0),
+            ("10 dtk", 10.0 / 60.0),
+            ("1m", 1.0),
+            ("5m", 5.0),
+            ("10m", 10.0),
+            ("30m", 30.0),
+            ("1j", 60.0),
+        ):
             self.cmb_step.addItem(lbl, mins)
-        self.cmb_step.setCurrentIndex(2)
+        self.cmb_step.setCurrentIndex(4)  # 10m default
+        self.cmb_step.setToolTip("Langkah tombol -Step / +Step (mulai 1 detik hingga 1 jam)")
         top.addWidget(self.cmb_step)
 
         self.cmb_speed = QComboBox()
         self.cmb_speed.setObjectName("ViewportMiniCombo")
-        for lbl, mult in (("1×", 1.0), ("10×", 10.0), ("60×", 60.0), ("600×", 600.0), ("3600×", 3600.0)):
+        for lbl, mult in (
+            ("Real-Time (Live)", "realtime_live"),
+            ("1× (Real-Time)", 1.0),
+            ("10×", 10.0),
+            ("60×", 60.0),
+            ("600×", 600.0),
+            ("3600×", 3600.0),
+        ):
             self.cmb_speed.addItem(lbl, mult)
-        self.cmb_speed.setCurrentIndex(3)
+        self.cmb_speed.setCurrentIndex(0)  # Real-Time (Live) ready at top!
+        self.cmb_speed.setToolTip(
+            "Real-Time (Live): sinkron langsung dengan jam sekarang.\n"
+            "1× (Real-Time): berjalan 1 detik per detik dari waktu terpilih.\n"
+            "10×..3600×: percepatan simulasi gerak harian."
+        )
+        self.cmb_speed.currentIndexChanged.connect(self._on_speed_changed)
         top.addWidget(self.cmb_speed)
 
         top.addStretch(1)
@@ -205,7 +230,9 @@ class DailyMotionChartPanel(QFrame):
         body_row.addWidget(right_frame, 44)
         root.addLayout(body_row, 1)
 
-        # 30 FPS smooth playback timer
+        # High-precision playback state (supports live real-time clock & exact 1x..3600x without rounding stall!)
+        self._last_tick_mono: float = 0.0
+        self._play_hour_accum: float = 12.0
         self._play_timer = QTimer(self)
         self._play_timer.setInterval(33)
         self._play_timer.timeout.connect(self._play_tick)
@@ -219,9 +246,38 @@ class DailyMotionChartPanel(QFrame):
     def toggle_play_shortcut(self) -> None:
         self.btn_play.setChecked(not self.btn_play.isChecked())
 
+    def _on_speed_changed(self) -> None:
+        if self._play_timer.isActive():
+            self._configure_timer_for_speed()
+
+    def _configure_timer_for_speed(self) -> None:
+        mode = self.cmb_speed.currentData()
+        self._last_tick_mono = time.monotonic()
+        t = self.state.time
+        self._play_hour_accum = t.hour + t.minute / 60.0 + t.second / 3600.0
+        if mode == "realtime_live":
+            self._play_timer.setInterval(500)  # Smooth 2 Hz check for live system clock
+            self._apply_live_clock()
+        elif isinstance(mode, (int, float)) and float(mode) <= 1.0:
+            self._play_timer.setInterval(250)  # Smooth 4 Hz tick for 1x real-time
+        else:
+            self._play_timer.setInterval(33)  # 30 FPS smooth fast-forward
+
+    def _apply_live_clock(self) -> None:
+        tz_off = self.state.observer.timezone_offset_hours
+        now_loc = datetime.now(timezone.utc) + timedelta(hours=tz_off)
+        t = self.state.time
+        if (now_loc.year, now_loc.month, now_loc.day) != (t.year, t.month, t.day):
+            # Date changed (crossed midnight) -> full recompute for new day
+            self.state.set_time_now()
+            return
+        h_now = now_loc.hour + now_loc.minute / 60.0 + (now_loc.second + now_loc.microsecond / 1e6) / 3600.0
+        self.state.scrub_local_hour(h_now)
+
     def _toggle_play(self, running: bool) -> None:
         self.btn_play.setText("⏸ Pause" if running else "▶ Play")
         if running:
+            self._configure_timer_for_speed()
             self._play_timer.start()
         else:
             self._play_timer.stop()
@@ -233,11 +289,18 @@ class DailyMotionChartPanel(QFrame):
         self._play_timer.stop()
 
     def _play_tick(self) -> None:
-        mult = float(self.cmb_speed.currentData() or 600.0)
-        t = self.state.time
-        cur_h = t.hour + t.minute / 60.0 + t.second / 3600.0
-        nxt_h = (cur_h + (0.033 * mult) / 3600.0) % 24.0
-        self.state.scrub_local_hour(nxt_h)
+        mode = self.cmb_speed.currentData()
+        if mode == "realtime_live":
+            self._apply_live_clock()
+            return
+
+        now_mono = time.monotonic()
+        dt_real = max(0.0, min(2.0, now_mono - self._last_tick_mono))
+        self._last_tick_mono = now_mono
+
+        mult = float(mode or 600.0)
+        self._play_hour_accum = (self._play_hour_accum + (dt_real * mult) / 3600.0) % 24.0
+        self.state.scrub_local_hour(self._play_hour_accum)
 
     def _step_time(self, sign: int) -> None:
         mins = float(self.cmb_step.currentData() or 10)

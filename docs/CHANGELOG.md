@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada QELHORA dicatat dalam dokumen ini mengikuti Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [2.3.2] — 2026-12-10
+
+### Added
+- **Mode Play Real-Time (Live & 1×)**: menambahkan pilihan kecepatan **`Real-Time (Live)`** (sinkron langsung dengan jam sistem saat ini dan otomatis berganti hari saat lewat tengah malam) serta **`1× (Real-Time)`** dengan akumulator waktu presisi `time.monotonic()` sehingga detik berjalan mulus tanpa *rounding stall*.
+- **Langkah Step Detik**: menambahkan opsi `1 dtk` dan `10 dtk` di samping `1m`, `5m`, `10m`, `30m`, dan `1j`, serta melebarkan tampilan jam `HH:MM:SS` agar tidak terpotong.
+
 ## [2.3.1] — 2026-12-10
 
 ### Fixed

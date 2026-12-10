@@ -65,7 +65,7 @@ def _mock_release(tag="v2.3.0", draft=False, prerelease=False, with_asset=True, 
 def test_branding_assets_and_identity():
     assert PRODUCT_NAME == "QELHORA"
     assert TAGLINE == "Three Celestial Coordinate Systems. One Universe."
-    assert VERSION == "2.3.1"
+    assert VERSION == "2.3.2"
     for fname in ("qelhora_logo.png", "qelhora_logo.svg", "qelhora_icon.ico", "qelhora_icon_256.png", "qelhora_icon_512.png"):
         p = resolve_asset_path("icons", fname)
         assert p is not None and p.exists(), f"Missing official asset: {fname}"

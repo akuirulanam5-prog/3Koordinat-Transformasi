@@ -82,6 +82,10 @@ def main() -> int:
         app.processEvents()
 
     def _excepthook(exc_type, exc_value, exc_tb):
+        # Ignore benign Qt/VTK teardown race when QOpenGLContext/QOffscreenSurface closes during exit
+        if exc_type is RuntimeError and "already deleted" in str(exc_value):
+            logging.debug("Ignored benign Qt teardown error: %s", exc_value)
+            return
         tb_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
         logging.error("Unhandled runtime exception:\n%s", tb_text)
         box = QMessageBox()

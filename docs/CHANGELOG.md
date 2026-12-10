@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada QELHORA dicatat dalam dokumen ini mengikuti Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [2.3.1] — 2026-12-10
+
+### Fixed
+- **Perbaikan Build GitHub Actions (`pyqtgraph` & `QELHORA-Updater.exe`)**: menambahkan `pyqtgraph`, `packaging`, dan `tzdata` ke `python_app/requirements.txt` serta menyertakan kompilasi `QELHORA-Updater.exe` dan verifikasi otomatis modul `pyqtgraph` di dalam bundle PyInstaller pada `.github/workflows/release-windows.yml`, memperbaiki galat `AttributeError: module 'pyqtgraph' has no attribute 'setConfigOptions'` pada installer hasil build CI.
+- **Penutupan VTK/Qt Lebih Bersih**: mengabaikan *race condition* teardown `RuntimeError: Internal C++ object ... already deleted` saat jendela utama ditutup.
+
 ## [2.3.0] — 2026-12-10
 
 ### Added

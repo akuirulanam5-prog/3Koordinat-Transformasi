@@ -21,8 +21,8 @@ BRAND_EXPLANATION: str = (
 )
 LEGACY_PRODUCT_NAME: str = "Koordinat Bola Langit"
 
-VERSION: str = "2.3.0"
-BUILD_NUMBER: str = "20261210.1"
+VERSION: str = "2.3.1"
+BUILD_NUMBER: str = "20261210.2"
 BUILD_DATE: str = "2026-12-10"
 RELEASE_CHANNEL: str = "Stable"  # Stable | Beta
 GIT_COMMIT: str = "HEAD"

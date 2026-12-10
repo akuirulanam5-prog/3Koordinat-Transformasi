@@ -46,14 +46,19 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           Set-Location python_app
-          pytest tests/mathematics tests/export tests/integration/test_qelhora_lifecycle.py -k "not dialogs_render" -q
+          python tools/validate_formula_registry.py
+          pytest tests/mathematics tests/export tests/integration/test_qelhora_lifecycle.py tests/integration/test_auto_update_system.py -k "not dialogs_render and not helper_restart" -q
 
-      - name: Build PyInstaller --onedir Bundle (QELHORA.exe)
+      - name: Build PyInstaller Bundles (QELHORA.exe + QELHORA-Updater.exe)
         shell: pwsh
         run: |
           Set-Location python_app
           pyinstaller --clean --noconfirm QELHORA.spec
           if (-not (Test-Path dist/QELHORA/QELHORA.exe)) { throw "QELHORA.exe missing!" }
+          if (-not (Select-String -Path build/QELHORA/PYZ-00.toc -Pattern "'pyqtgraph'" -Quiet)) { throw "pyqtgraph missing from PYZ bundle!" }
+          pyinstaller --clean --noconfirm QELHORA-Updater.spec
+          if (-not (Test-Path dist/QELHORA-Updater.exe)) { throw "QELHORA-Updater.exe missing!" }
+          Copy-Item -Force dist/QELHORA-Updater.exe dist/QELHORA/QELHORA-Updater.exe
 
       - name: Install Inno Setup 6 & Compile Installer
         shell: pwsh

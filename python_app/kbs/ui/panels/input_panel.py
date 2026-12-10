@@ -105,13 +105,6 @@ class InputPanel(QScrollArea):
         fl_t.setContentsMargins(0, 4, 0, 0)
         fl_t.setSpacing(5)
 
-        self.cmb_preset = QComboBox()
-        self.cmb_preset.addItem("— Contoh Kasus Transformasi —", "")
-        for p in EDUCATIONAL_PRESETS:
-            self.cmb_preset.addItem(p["label"], p["id"])
-        self.cmb_preset.currentIndexChanged.connect(self._on_preset)
-        fl_t.addRow("Preset:", self.cmb_preset)
-
         self.txt_target_label = QLineEdit(self.state.target_label)
         self.txt_target_label.textChanged.connect(self._on_target_label_changed)
         fl_t.addRow("Label:", self.txt_target_label)

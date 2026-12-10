@@ -21,8 +21,8 @@ from PySide6.QtWidgets import (
 from kbs.core.angles import format_dms
 from kbs.core.ephemeris import CELESTIAL_BODY_CATALOG
 from kbs.core.spherical_geometry import compute_plane_angles
-from kbs.features.formula_inspector import render_mathtext_pixmap
 from kbs.state import AppState
+from kbs.ui.widgets.formula_widget import FormulaWidget
 
 
 class MeasurementPanel(QScrollArea):
@@ -81,9 +81,9 @@ class MeasurementPanel(QScrollArea):
         self.lbl_sep.setMinimumHeight(76)
         vr.addWidget(self.lbl_sep)
 
-        self.lbl_formula = QLabel()
-        self.lbl_formula.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        vr.addWidget(self.lbl_formula)
+        self.formula_holder = QVBoxLayout()
+        self.formula_holder.setContentsMargins(0, 0, 0, 0)
+        vr.addLayout(self.formula_holder)
 
         row_m = QHBoxLayout()
         btn_save = QPushButton("Simpan ke Riwayat")
@@ -145,12 +145,15 @@ class MeasurementPanel(QScrollArea):
         else:
             self.lbl_pick_hint.setText("Klik tombol di atas lalu klik dua titik pada salah satu viewport bola 3D.")
 
+        while self.formula_holder.count():
+            it = self.formula_holder.takeAt(0)
+            if it.widget() is not None:
+                it.widget().deleteLater()
+
         m = self.state.active_measurement
         if m is None:
             self.lbl_sep.setText("Belum ada pengukuran aktif.")
-            self.lbl_formula.clear()
         else:
-            chord = 2.0 * abs(m.cross_norm) / (2.0 * max(1e-9, abs(m.dot_product) + 1.0)) if m.separation_rad < 3.14 else 2.0
             self.lbl_sep.setText(
                 f"{m.point_a.label}  ↔  {m.point_b.label}\n"
                 f"θ = {m.separation_deg:.6f}° ({format_dms(m.separation_deg, 2)})\n"
@@ -158,15 +161,13 @@ class MeasurementPanel(QScrollArea):
                 f"Δh = {m.delta_alt_deg:+.3f}° | ΔA = {m.delta_az_deg:+.3f}° | Δδ = {m.delta_dec_deg:+.3f}°"
             )
             is_dark = self.state.theme == "dark"
-            pm = render_mathtext_pixmap(
-                m.formula_mathtext,
+            fw = FormulaWidget(
+                [m.formula_mathtext, m.substitution_mathtext],
                 font_size=10,
-                dpi=130,
                 text_color="#F43F5E" if is_dark else "#BE123C",
-                bg_color="#111927" if is_dark else "#FFFFFF",
+                bg_color="#0D1522" if is_dark else "#FFFFFF",
             )
-            if not pm.isNull():
-                self.lbl_formula.setPixmap(pm)
+            self.formula_holder.addWidget(fw)
 
         if self.state.result.valid:
             d = compute_plane_angles(self.state.result.m_eq_to_hor, self.state.result.m_ecl_to_hor)

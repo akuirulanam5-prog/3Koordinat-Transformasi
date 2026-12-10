@@ -1,10 +1,9 @@
-"""Formula Inspector Panel — Clean Multi-Line Offline Matplotlib MathText + Lazy Rendering."""
+"""Formula Inspector Panel — Unified SVG Mathematical Rendering via FormulaWidget (QSvgWidget)."""
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Optional
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -17,37 +16,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from kbs.features.formula_inspector import render_mathtext_pixmap
 from kbs.state import AppState
-
-
-def _split_clean_equations(raw: str) -> List[str]:
-    """Split long multi-clause MathText equations into clean, readable individual lines."""
-    if not raw:
-        return []
-    txt = raw.strip()
-    # Strip outer $...$ if present so we can split cleanly and re-wrap each line safely
-    if txt.startswith("$") and txt.endswith("$") and txt.count("$") == 2:
-        txt = txt[1:-1].strip()
-
-    # Split on explicit separators (\quad, \; , semicolon, or comma between equations)
-    chunks: List[str] = []
-    for sep in (r"\quad", r"\qquad", "; "):
-        if sep in txt:
-            txt = txt.replace(sep, "\n")
-    for line in txt.splitlines():
-        s = line.strip().strip(",").strip()
-        if not s:
-            continue
-        # Ensure balanced $...$ for Matplotlib MathText parser
-        if "$" not in s:
-            s = f"${s}$"
-        chunks.append(s)
-    return chunks if chunks else [raw]
+from kbs.ui.widgets.formula_widget import FormulaWidget
 
 
 class FormulaPanel(QWidget):
-    """Renders structured calculation traces cleanly at Level 1, 2, or 3 with lazy rendering."""
+    """Renders structured calculation traces as crisp vector SVG at Level 1, 2, or 3 with lazy rendering."""
 
     def __init__(self, state: AppState, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -83,8 +57,9 @@ class FormulaPanel(QWidget):
         self.scroll.setWidgetResizable(True)
         self.content = QWidget()
         self.steps_layout = QVBoxLayout(self.content)
-        self.steps_layout.setContentsMargins(2, 2, 4, 10)
-        self.steps_layout.setSpacing(8)
+        self.steps_layout.setSizeConstraint(QVBoxLayout.SetMinimumSize)
+        self.steps_layout.setContentsMargins(2, 2, 4, 12)
+        self.steps_layout.setSpacing(10)
         self.scroll.setWidget(self.content)
         root.addWidget(self.scroll, 1)
 
@@ -112,7 +87,7 @@ class FormulaPanel(QWidget):
             return
         lines = [f"% {s.title}\n{s.equation_mathtext}" for s in res.trace if s.equation_mathtext]
         QApplication.clipboard().setText("\n\n".join(lines))
-        self.state.status_updated.emit("Rumus LaTeX/MathText disalin ke clipboard.")
+        self.state.status_updated.emit("Rumus LaTeX utuh disalin ke clipboard.")
 
     def _copy_summary(self) -> None:
         res = self.state.result
@@ -121,35 +96,6 @@ class FormulaPanel(QWidget):
         lines = [f"{s.title}: {s.output_value} ({s.unit})" for s in res.trace]
         QApplication.clipboard().setText("\n".join(lines))
         self.state.status_updated.emit("Ringkasan perhitungan disalin ke clipboard.")
-
-    def _add_equation_block(self, raw_tex: str, text_color: str, bg_color: str, font_size: int) -> QWidget:
-        box = QFrame()
-        box.setStyleSheet(
-            f"QFrame {{ background-color: {bg_color}; border: 1px solid #223047; border-radius: 4px; padding: 4px 6px; }}"
-        )
-        vl = QVBoxLayout(box)
-        vl.setContentsMargins(4, 4, 4, 4)
-        vl.setSpacing(4)
-        max_w = max(290, self.scroll.viewport().width() - 36)
-        for line_tex in _split_clean_equations(raw_tex):
-            pm = render_mathtext_pixmap(
-                line_tex,
-                font_size=font_size,
-                dpi=145,
-                text_color=text_color,
-                bg_color=bg_color,
-            )
-            if not pm.isNull():
-                if pm.width() > max_w:
-                    pm = pm.scaledToWidth(max_w, Qt.SmoothTransformation)
-                lbl = QLabel()
-                lbl.setPixmap(pm)
-                lbl.setMinimumHeight(pm.height() + 4)
-                lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-                lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-                vl.addWidget(lbl)
-        box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        return box
 
     def refresh(self) -> None:
         self._dirty = False
@@ -200,10 +146,26 @@ class FormulaPanel(QWidget):
                 cl.addWidget(ref)
 
             if lvl >= 2 and step.equation_mathtext:
-                cl.addWidget(self._add_equation_block(step.equation_mathtext, text_color, eq_bg, font_size=11))
+                cl.addWidget(
+                    FormulaWidget(
+                        step.equation_mathtext,
+                        font_size=11,
+                        text_color=text_color,
+                        bg_color=eq_bg,
+                        parent=card,
+                    )
+                )
 
             if lvl == 3 and step.substitution_mathtext:
-                cl.addWidget(self._add_equation_block(step.substitution_mathtext, sub_color, eq_bg, font_size=10))
+                cl.addWidget(
+                    FormulaWidget(
+                        step.substitution_mathtext,
+                        font_size=10,
+                        text_color=sub_color,
+                        bg_color=eq_bg,
+                        parent=card,
+                    )
+                )
 
             if step.output_value:
                 lbl_res = QLabel(f"Hasil:  {step.output_value}" + (f"  ({step.unit})" if step.unit else ""))

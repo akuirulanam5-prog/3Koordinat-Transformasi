@@ -29,6 +29,7 @@ hiddenimports = [
     "PySide6.QtOpenGL",
     "PySide6.QtOpenGLWidgets",
     "PySide6.QtSvg",
+    "PySide6.QtSvgWidgets",
     "qtpy",
     "pyqtgraph",
     "packaging.version",
@@ -45,6 +46,7 @@ hiddenimports = [
     "jplephem.spk",
     "reportlab.graphics.barcode",
     "matplotlib.backends.backend_agg",
+    "matplotlib.backends.backend_svg",
 ]
 hiddenimports += collect_submodules("vtkmodules")
 

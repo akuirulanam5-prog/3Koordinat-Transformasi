@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -20,16 +20,22 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from kbs.app_meta import PRODUCT_NAME
+from kbs.app_meta import PRODUCT_NAME, VERSION
 from kbs.services.settings import QelhoraSettings, SettingsManager
 
 
 class SettingsDialog(QDialog):
     """Persistent user preferences across General, Updates, Application, Privacy, Export & Interface."""
 
-    def __init__(self, settings_mgr: SettingsManager, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        settings_mgr: SettingsManager,
+        on_check_updates_now: Optional[Callable[[], None]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
         super().__init__(parent)
         self.settings_mgr = settings_mgr
+        self._on_check_updates_now = on_check_updates_now
         self.setWindowTitle(f"{PRODUCT_NAME} — Settings & Preferences")
         self.setMinimumSize(520, 420)
 
@@ -61,10 +67,10 @@ class SettingsDialog(QDialog):
             fg.addRow(c)
         self.tabs.addTab(t_gen, "General & UI")
 
-        # 2. Updates
+        # 2. Application Updates
         t_upd = QWidget()
         fu = QFormLayout(t_upd)
-        self.chk_auto_upd = QCheckBox("Automatically check for updates (GitHub Releases)")
+        self.chk_auto_upd = QCheckBox("Automatically check for updates on startup")
         fu.addRow(self.chk_auto_upd)
 
         self.cmb_channel = QComboBox()
@@ -73,15 +79,41 @@ class SettingsDialog(QDialog):
         fu.addRow("Release Channel:", self.cmb_channel)
 
         self.cmb_freq = QComboBox()
-        self.cmb_freq.addItem("Check every 24 hours (Default)", "24h")
-        self.cmb_freq.addItem("Check on startup", "startup")
+        self.cmb_freq.addItem("Check on every startup (Default)", "startup")
+        self.cmb_freq.addItem("Check every 24 hours", "24h")
         self.cmb_freq.addItem("Check manually only", "manual")
         self.cmb_freq.addItem("Disable automatic checking", "disabled")
         fu.addRow("Check Frequency:", self.cmb_freq)
 
-        self.chk_notify_upd = QCheckBox("Tampilkan notifikasi ketika versi baru tersedia")
+        self.chk_auto_dl = QCheckBox("Automatic download when update is available")
+        fu.addRow(self.chk_auto_dl)
+
+        self.chk_notify_upd = QCheckBox("Notify when update is available")
         fu.addRow(self.chk_notify_upd)
-        self.tabs.addTab(t_upd, "Updates")
+
+        self.chk_ask_install = QCheckBox("Ask before installation (Always ON for security)")
+        self.chk_ask_install.setChecked(True)
+        self.chk_ask_install.setEnabled(False)
+        fu.addRow(self.chk_ask_install)
+
+        self.chk_auto_restart = QCheckBox("Automatically restart QELHORA after successful update")
+        fu.addRow(self.chk_auto_restart)
+
+        s_cur = self.settings_mgr.settings
+        self.lbl_upd_info = QLabel(
+            f"Installed Version: {VERSION}  |  Latest Available: {s_cur.last_seen_latest_version or '—'}\n"
+            f"Last Checked: {s_cur.last_update_check_utc or 'Belum pernah'}"
+        )
+        self.lbl_upd_info.setObjectName("MutedText")
+        fu.addRow("Update Status:", self.lbl_upd_info)
+
+        if self._on_check_updates_now is not None:
+            btn_chk_now = QPushButton("Check for Updates Now")
+            btn_chk_now.setObjectName("PrimaryBtn")
+            btn_chk_now.clicked.connect(lambda: (self._save(), self._on_check_updates_now()))  # type: ignore[misc]
+            fu.addRow(btn_chk_now)
+
+        self.tabs.addTab(t_upd, "Application Updates")
 
         # 3. Application & Privacy
         t_app = QWidget()
@@ -156,7 +188,10 @@ class SettingsDialog(QDialog):
         self.chk_auto_upd.setChecked(s.auto_check_updates)
         self.cmb_channel.setCurrentIndex(max(0, self.cmb_channel.findData(s.update_channel)))
         self.cmb_freq.setCurrentIndex(max(0, self.cmb_freq.findData(s.update_frequency)))
+        self.chk_auto_dl.setChecked(s.auto_download_updates)
         self.chk_notify_upd.setChecked(s.notify_on_update)
+        self.chk_ask_install.setChecked(True)
+        self.chk_auto_restart.setChecked(s.auto_restart_after_update)
 
         self.chk_splash.setChecked(s.show_splash_screen)
         self.chk_confirm.setChecked(s.confirm_dialogs)
@@ -183,8 +218,11 @@ class SettingsDialog(QDialog):
 
         s.auto_check_updates = self.chk_auto_upd.isChecked()
         s.update_channel = str(self.cmb_channel.currentData() or "Stable")
-        s.update_frequency = str(self.cmb_freq.currentData() or "24h")
+        s.update_frequency = str(self.cmb_freq.currentData() or "startup")
+        s.auto_download_updates = self.chk_auto_dl.isChecked()
         s.notify_on_update = self.chk_notify_upd.isChecked()
+        s.ask_before_install = True
+        s.auto_restart_after_update = self.chk_auto_restart.isChecked()
 
         s.show_splash_screen = self.chk_splash.isChecked()
         s.confirm_dialogs = self.chk_confirm.isChecked()

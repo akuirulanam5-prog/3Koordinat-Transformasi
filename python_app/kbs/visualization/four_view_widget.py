@@ -431,7 +431,7 @@ class SingleViewportCard(QFrame):
         self.hud_bar.setText(f"Az:{az:5.1f}° | El:{el:+5.1f}° | Roll:{roll:+5.1f}° | D:{dist:.2f} | {proj}")
 
     def update_dynamic_positions_fast(self) -> None:
-        """Move Sun, Moon, and Planet VTK actors in-place (<0.5ms) without rebuilding any sphere geometry!"""
+        """Move Sun, Moon, Planet VTK actors AND their 3D name labels in-place (<0.5ms) at 60 FPS!"""
         dyn = getattr(self.plotter, "_kbs_dynamic_actors", None)
         if not dyn or not self._camera_initialized:
             return
@@ -440,6 +440,11 @@ class SingleViewportCard(QFrame):
             if self.viewport_id == "combined"
             else self.viewport_id
         )
+        lbl_poly = getattr(self.plotter, "_kbs_body_label_poly", None)
+        lbl_ids = getattr(self.plotter, "_kbs_body_label_ids", [])
+        id_to_idx = {bid: i for i, bid in enumerate(lbl_ids)}
+        pts_arr = lbl_poly.points if lbl_poly is not None else None
+
         for body in self.state.bodies:
             actors = dyn.get(body.body_id)
             if not actors:
@@ -452,6 +457,14 @@ class SingleViewportCard(QFrame):
             px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
             for act in actors:
                 act.SetPosition(px, py, pz)
+            if pts_arr is not None and body.body_id in id_to_idx:
+                i = id_to_idx[body.body_id]
+                pts_arr[i, 0] = px * 1.08
+                pts_arr[i, 1] = py * 1.08
+                pts_arr[i, 2] = pz * 1.08
+
+        if lbl_poly is not None:
+            lbl_poly.Modified()
         self.plotter.render()
 
     def rebuild_scene(self) -> None:

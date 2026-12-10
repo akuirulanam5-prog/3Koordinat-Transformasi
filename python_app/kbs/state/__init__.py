@@ -7,9 +7,11 @@ Single Source of Truth:
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple
+
+import numpy as np
 
 from PySide6.QtCore import QObject, QThreadPool, Signal
 
@@ -362,9 +364,6 @@ class AppState(QObject):
 
     def scrub_local_hour(self, hour_float: float) -> None:
         """Ultra-fast (<0.2ms) interpolated update during timeline dragging / playback for 60 FPS smooth 3D motion."""
-        import numpy as np
-        from dataclasses import replace
-
         h_clamped = max(0.0, min(23.9997, float(hour_float)))
         total_sec = int(round(h_clamped * 3600.0))
         hh = min(23, total_sec // 3600)

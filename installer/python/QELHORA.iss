@@ -1,8 +1,8 @@
-; Inno Setup 6 Script — QELHORA v2.2.0 (Native Windows Desktop)
+; Inno Setup 6 Script — QELHORA v2.3.0 (Native Windows Desktop + In-App Self-Update)
 ; Preserves AppId from Koordinat Bola Langit v2.x so existing users upgrade smoothly without duplicate installs.
 
 #define MyAppName "QELHORA"
-#define MyAppVersion "2.2.1"
+#define MyAppVersion "2.3.0"
 #define MyAppPublisher "QELHORA Astronomy Project"
 #define MyAppURL "https://github.com/akuirulanam5-prog/Koordinat"
 #define MyAppExeName "QELHORA.exe"
@@ -18,6 +18,10 @@ AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={autopf}\QELHORA
 DefaultGroupName={#MyAppName}
+UsePreviousAppDir=yes
+UsePreviousGroup=yes
+CloseApplications=yes
+RestartApplications=no
 AllowNoIcons=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog

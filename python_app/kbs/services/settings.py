@@ -24,8 +24,11 @@ class QelhoraSettings:
     # Updates
     auto_check_updates: bool = True
     update_channel: str = "Stable"  # Stable | Beta
-    update_frequency: str = "24h"  # startup | 24h | manual | disabled
+    update_frequency: str = "startup"  # startup | 24h | manual | disabled
+    auto_download_updates: bool = False
     notify_on_update: bool = True
+    ask_before_install: bool = True  # Always enforced ON
+    auto_restart_after_update: bool = True
     last_update_check_utc: str = ""
     last_seen_latest_version: str = ""
 

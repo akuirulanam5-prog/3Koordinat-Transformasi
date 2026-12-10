@@ -43,7 +43,12 @@ from kbs.app_meta import (
 )
 from kbs.core.astronomical_time import ObserverLocation
 from kbs.services.settings import SettingsManager
-from kbs.services.updater import UpdateCheckResult, UpdateCheckWorker, should_auto_check
+from kbs.services.updater import (
+    UpdateCheckResult,
+    UpdateCheckWorker,
+    consume_pending_update_result,
+    should_auto_check,
+)
 from kbs.state import AppState, WorkspaceId
 from kbs.ui.dialogs.about_dialog import AboutQelhoraDialog
 from kbs.ui.dialogs.diagnostics_dialog import DiagnosticsDialog
@@ -51,7 +56,11 @@ from kbs.ui.dialogs.docs_viewer_dialog import DocsViewerDialog, open_local_doc
 from kbs.ui.dialogs.export_dialog import ExportDialog
 from kbs.ui.dialogs.report_issue_dialog import ReportIssueDialog
 from kbs.ui.dialogs.settings_dialog import SettingsDialog
-from kbs.ui.dialogs.update_dialog import UpdateDialog
+from kbs.ui.dialogs.update_dialog import (
+    UpdateCompletedDialog,
+    UpdateDialog,
+    UpdateRecoveryDialog,
+)
 from kbs.ui.panels.daily_motion_chart import DailyMotionChartPanel
 from kbs.ui.panels.formula_panel import FormulaPanel
 from kbs.ui.panels.input_panel import InputPanel
@@ -113,7 +122,7 @@ class MainWindow(QMainWindow):
         self.splitter.setChildrenCollapsible(False)
 
         self.input_panel = InputPanel(self.state, self)
-        self.input_panel.setMinimumWidth(260)
+        self.input_panel.setMinimumWidth(355)
 
         # Center vertical splitter: Top Four-View 3D + Learning Bar | Bottom Interactive PyQtGraph Chart
         self.center_splitter = QSplitter(Qt.Vertical, self)
@@ -160,11 +169,15 @@ class MainWindow(QMainWindow):
         self.splitter.addWidget(self.input_panel)
         self.splitter.addWidget(self.center_splitter)
         self.splitter.addWidget(self.right_tabs)
-        self.splitter.setSizes([315, 765, 360])
+        self.splitter.setSizes([385, 1055, 360])
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setStretchFactor(2, 0)
         self.setCentralWidget(self.splitter)
+
+        # Startup layout: show ONLY wider Left Panel + 4 Celestial Sphere Viewports!
+        self.right_tabs.setVisible(False)
+        self.daily_chart.setVisible(False)
 
         self._ws_buttons: Dict[WorkspaceId, QPushButton] = {}
         self._build_menus()
@@ -185,9 +198,14 @@ class MainWindow(QMainWindow):
         self._update_status_summary()
         self.status_bar.showMessage(f"Ready — {PRODUCT_NAME} v{VERSION} ({TAGLINE})", 6000)
 
-        # Non-blocking Automatic Update Check (deferred 2.5s after startup, throttled by 24h setting)
+        self._update_reminded_this_session: bool = False
+
+        # Check post-update completion/recovery state first (deferred 600ms after show)
+        QTimer.singleShot(600, self._check_post_update_status)
+
+        # Non-blocking Automatic Update Check on EVERY startup (deferred 1.5s, never blocks GUI)
         if s.auto_check_updates and should_auto_check(s.update_frequency, s.last_update_check_utc):
-            QTimer.singleShot(2500, self._run_background_update_check)
+            QTimer.singleShot(1500, self._run_background_update_check)
 
     def _build_learning_bar(self) -> QFrame:
         bar = QFrame(self)
@@ -309,7 +327,7 @@ class MainWindow(QMainWindow):
 
         self.act_toggle_chart = QAction("Daily Motion Chart (PyQtGraph)", self)
         self.act_toggle_chart.setCheckable(True)
-        self.act_toggle_chart.setChecked(True)
+        self.act_toggle_chart.setChecked(False)
         self.act_toggle_chart.toggled.connect(self.daily_chart.setVisible)
         m_view.addAction(self.act_toggle_chart)
 
@@ -401,10 +419,17 @@ class MainWindow(QMainWindow):
 
         self.btn_toggle_right = QPushButton("◨ Panel Kanan")
         self.btn_toggle_right.setCheckable(True)
-        self.btn_toggle_right.setChecked(True)
+        self.btn_toggle_right.setChecked(False)
         self.btn_toggle_right.setToolTip("Buka atau tutup sidebar kanan")
         self.btn_toggle_right.toggled.connect(self.right_tabs.setVisible)
         tb.addWidget(self.btn_toggle_right)
+
+        self.btn_toggle_chart = QPushButton("◫ Grafik")
+        self.btn_toggle_chart.setCheckable(True)
+        self.btn_toggle_chart.setChecked(False)
+        self.btn_toggle_chart.setToolTip("Buka atau tutup grafik Daily Motion di bawah")
+        self.btn_toggle_chart.toggled.connect(self.daily_chart.setVisible)
+        tb.addWidget(self.btn_toggle_chart)
 
         tb.addSeparator()
 
@@ -479,22 +504,36 @@ class MainWindow(QMainWindow):
         self.learning_bar.setVisible(ws == "learning")
         if ws == "transform":
             self.state.set_target_enabled(True)
+            self.right_tabs.setVisible(True)
+            self.btn_toggle_right.setChecked(True)
             self.right_tabs.setCurrentWidget(self.formula_panel)
             self.daily_chart.setVisible(False)
+            self.btn_toggle_chart.setChecked(False)
         elif ws == "explore":
-            self.right_tabs.setCurrentWidget(self.inspector_panel)
-            self.daily_chart.setVisible(True)
+            self.right_tabs.setVisible(False)
+            self.btn_toggle_right.setChecked(False)
+            self.daily_chart.setVisible(False)
+            self.btn_toggle_chart.setChecked(False)
         elif ws == "daily_motion":
             self.state.set_show_daily_tracks(True)
+            self.right_tabs.setVisible(True)
+            self.btn_toggle_right.setChecked(True)
             self.right_tabs.setCurrentWidget(self.objects_panel)
             self.daily_chart.setVisible(True)
-            self.center_splitter.setSizes([520, 280])
+            self.btn_toggle_chart.setChecked(True)
+            self.center_splitter.setSizes([500, 260])
         elif ws == "measurement":
+            self.right_tabs.setVisible(True)
+            self.btn_toggle_right.setChecked(True)
             self.right_tabs.setCurrentWidget(self.measurement_panel)
             self.daily_chart.setVisible(False)
+            self.btn_toggle_chart.setChecked(False)
         elif ws == "learning":
+            self.right_tabs.setVisible(True)
+            self.btn_toggle_right.setChecked(True)
             self.right_tabs.setCurrentWidget(self.formula_panel)
             self.daily_chart.setVisible(True)
+            self.btn_toggle_chart.setChecked(True)
         self.act_toggle_chart.setChecked(self.daily_chart.isVisible())
         self.state.workspace_updated.emit(ws)
 
@@ -528,6 +567,36 @@ class MainWindow(QMainWindow):
 
     # --- Product Lifecycle Dialog Launchers ---
 
+    def _graceful_close_for_update(self) -> None:
+        """Persist settings/session cleanly and exit QELHORA so QELHORA-Updater can run Inno Setup."""
+        if self._current_project_path:
+            try:
+                self.state.save_project_file(self._current_project_path)
+            except Exception:
+                pass
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def _check_post_update_status(self) -> None:
+        comp = consume_pending_update_result()
+        if comp is None:
+            return
+        if comp.status == "success":
+            dlg = UpdateCompletedDialog(comp, on_view_whats_new=self.open_whats_new, parent=self)
+            dlg.exec()
+        elif comp.status == "failed":
+            dlg = UpdateRecoveryDialog(
+                comp,
+                self.settings_mgr,
+                on_request_app_close=self._graceful_close_for_update,
+                parent=self,
+            )
+            dlg.exec()
+        else:
+            self.status_bar.showMessage(comp.message, 8000)
+
     def _run_background_update_check(self) -> None:
         worker = UpdateCheckWorker(self.settings_mgr.settings.update_channel)
         worker.signals.finished.connect(self._on_bg_update_checked)
@@ -538,14 +607,38 @@ class MainWindow(QMainWindow):
         if res.release is not None:
             self.settings_mgr.settings.last_seen_latest_version = res.release.version
         self.settings_mgr.save()
-        if res.status == "update_available" and self.settings_mgr.settings.notify_on_update:
-            dlg = UpdateDialog(self.settings_mgr, preloaded_result=res, on_request_app_close=self.close, parent=self)
-            dlg.exec()
+        if (
+            res.status == "update_available"
+            and self.settings_mgr.settings.notify_on_update
+            and not self._update_reminded_this_session
+        ):
+            dlg = UpdateDialog(
+                self.settings_mgr,
+                preloaded_result=res,
+                on_request_app_close=self._graceful_close_for_update,
+                popup_mode=True,
+                parent=self,
+            )
+            if self.settings_mgr.settings.auto_download_updates and res.release and (
+                res.release.expected_sha256 or res.release.checksum_url
+            ):
+                QTimer.singleShot(250, dlg._start_download)
+            code = dlg.exec()
+            if code == 0:  # Remind Me Later (reject)
+                self._update_reminded_this_session = True
+        elif res.status in ("no_internet", "rate_limited", "check_failed"):
+            self.status_bar.showMessage(f"Info pembaruan: {res.message}", 5000)
 
     def open_update_dialog(self, preloaded: Optional[UpdateCheckResult] = None) -> None:
         if not isinstance(preloaded, UpdateCheckResult):
             preloaded = None
-        dlg = UpdateDialog(self.settings_mgr, preloaded_result=preloaded, on_request_app_close=self.close, parent=self)
+        dlg = UpdateDialog(
+            self.settings_mgr,
+            preloaded_result=preloaded,
+            on_request_app_close=self._graceful_close_for_update,
+            popup_mode=False,
+            parent=self,
+        )
         dlg.exec()
 
     def open_about_dialog(self) -> None:
@@ -568,7 +661,11 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def open_settings_dialog(self) -> None:
-        dlg = SettingsDialog(self.settings_mgr, parent=self)
+        dlg = SettingsDialog(
+            self.settings_mgr,
+            on_check_updates_now=self.open_update_dialog,
+            parent=self,
+        )
         if dlg.exec():
             s = self.settings_mgr.settings
             self.state.theme = "light" if s.theme == "light" else "dark"

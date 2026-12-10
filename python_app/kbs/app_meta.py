@@ -21,15 +21,16 @@ BRAND_EXPLANATION: str = (
 )
 LEGACY_PRODUCT_NAME: str = "Koordinat Bola Langit"
 
-VERSION: str = "2.2.1"
-BUILD_NUMBER: str = "20261209.2"
-BUILD_DATE: str = "2026-12-09"
+VERSION: str = "2.3.0"
+BUILD_NUMBER: str = "20261210.1"
+BUILD_DATE: str = "2026-12-10"
 RELEASE_CHANNEL: str = "Stable"  # Stable | Beta
 GIT_COMMIT: str = "HEAD"
 
 PUBLISHER: str = "QELHORA Astronomy Project"
 APP_ID: str = "{8E9B2F4A-7C1D-4B5E-9A3F-2026KBS20001}"
 EXECUTABLE_NAME: str = "QELHORA.exe"
+UPDATER_EXECUTABLE_NAME: str = "QELHORA-Updater.exe"
 INSTALLER_PREFIX: str = "QELHORA-Setup-"
 
 GITHUB_OWNER: str = "akuirulanam5-prog"
@@ -75,6 +76,21 @@ def get_logs_dir() -> Path:
     d = get_user_data_dir() / "Logs"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def get_updates_dir() -> Path:
+    """Return persistent per-user temporary updates directory (%LOCALAPPDATA%\\QELHORA\\Updates)."""
+    d = get_user_data_dir() / "Updates"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def get_update_result_path() -> Path:
+    return get_user_data_dir() / "update_result.json"
+
+
+def get_update_log_path() -> Path:
+    return get_logs_dir() / "qelhora_updater.log"
 
 
 def get_settings_path() -> Path:

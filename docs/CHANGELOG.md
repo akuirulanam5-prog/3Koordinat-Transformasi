@@ -2,6 +2,19 @@
 
 Semua perubahan penting pada QELHORA dicatat dalam dokumen ini mengikuti Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [2.3.0] — 2026-12-10
+
+### Added
+- **Automatic Update Check on Every Startup**: memeriksa GitHub Releases secara non-blocking setiap kali QELHORA dibuka, menampilkan popup notifikasi profesional dengan logo QELHORA dan *Release Notes* asli ketika versi baru tersedia.
+- **In-App Self-Update & Restart (`QELHORA-Updater.exe`)**: unduh installer langsung dari dalam aplikasi dengan progres real-time (ukuran, persentase, kecepatan, ETA, tombol batal), verifikasi ganda **SHA-256**, penutupan aplikasi teratur, instalasi Inno Setup 6 in-place (`UsePreviousAppDir=yes`, `AppId` konsisten), restart otomatis, popup **QELHORA SUCCESSFULLY UPDATED**, dan dialog pemulihan bila gagal.
+- **Centralized SVG Mathematical Formula Engine**: mesin rendering rumus berbasis `QSvgRenderer` + Matplotlib MathText + font STIX offline (`FORMULA_REGISTRY`, normalizer *depth-aware*, validator `MathTextParser("path")`) dengan 0 error pada seluruh 11 rumus registry dan 77 klausa trace 6-arah.
+- **Side-by-Side Daily Motion Panel**: grafik di sisi kiri dengan ruang atas lega (tanpa slider bawah) dan grid peristiwa astronomis interaktif (*Astro/Naut/Civil Dawn & Dusk, Sunrise, Sunset, Golden Pagi/Sore, Kulminasi, Moonrise/Kulm/Moonset, Midnight*) di sisi kanan.
+
+### Improved
+- **60 FPS Synced Planet Labels & All-Body Orbit Hour Labels (`0–23`)**: label nama Matahari, Bulan, dan planet bergerak sinkron secara real-time di keempat proyeksi saat grafik digeser, dan penanda jam `0–23` tampil pada seluruh lintasan orbit benda langit aktif.
+- **1-Click Accurate Windows Location Service**: polling *cold-start* `GeoCoordinateWatcher` diperpanjang hingga 6 detik + *reverse geocoding* nama kota/provinsi akurat pada klik pertama.
+- **Tampilan Awal Bersih**: hanya Panel Kiri lebar (~385 px, bebas teks terpotong, tanpa dropdown Preset target manual) + 4 Bola Langit saat startup.
+
 ## [2.2.0] — 2026-12-09
 
 ### Added

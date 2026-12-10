@@ -504,9 +504,8 @@ def populate_celestial_scene(
                     dashed = pv.MultiBlock([_polyline(s) for s in below_pts]).combine()
                     plotter.add_mesh(dashed, color="#64748B" if bid != "Sun" else "#3B82F6", line_width=1.6, opacity=0.42, name=f"trk_dn_{bid}")
 
-            # Hour markers & labels on primary diurnal body (Sun or first active track)
-            if hour_step > 0 and (bid == "Sun" or not first_labeled_done):
-                first_labeled_done = True
+            # Hour markers & labels on ALL active diurnal bodies (Sun, Moon, and every enabled planet!)
+            if hour_step > 0:
                 h_coords = []
                 for h in range(0, 24, hour_step):
                     idx_h = tr.hour_indices.get(h)
@@ -544,6 +543,9 @@ def populate_celestial_scene(
     # 6. ASTRONOMICAL OBJECTS (Clean 3D Meshes Positioned via Actor Transform for 60 FPS Scrubbing)
     # =========================================================================
     dynamic_actors: Dict[str, List[object]] = {}
+    body_label_points: List[List[float]] = []
+    body_label_texts: List[str] = []
+    body_label_ids: List[str] = []
     for body in state.bodies:
         if not state.visible_bodies.get(body.body_id, False):
             continue
@@ -586,9 +588,31 @@ def populate_celestial_scene(
                 actors_for_body.append(ract)
 
         dynamic_actors[body.body_id] = actors_for_body
-        add_label(pos, body.name_id, 1.08)
+        if show_labels:
+            lp = np.asarray(pos, dtype=np.float64) * 1.08
+            body_label_points.append([float(lp[0]), float(lp[1]), float(lp[2])])
+            body_label_texts.append(body.name_id)
+            body_label_ids.append(body.body_id)
 
     plotter._kbs_dynamic_actors = dynamic_actors  # type: ignore[attr-defined]
+    if body_label_points and show_labels:
+        body_label_poly = pv.PolyData(np.asarray(body_label_points, dtype=np.float64))
+        plotter.add_point_labels(
+            body_label_poly,
+            body_label_texts,
+            font_size=10,
+            text_color=label_color,
+            point_size=0,
+            shape=None,
+            always_visible=False,
+            shadow=False,
+            name="body_labels",
+        )
+        plotter._kbs_body_label_poly = body_label_poly  # type: ignore[attr-defined]
+        plotter._kbs_body_label_ids = body_label_ids  # type: ignore[attr-defined]
+    else:
+        plotter._kbs_body_label_poly = None  # type: ignore[attr-defined]
+        plotter._kbs_body_label_ids = []  # type: ignore[attr-defined]
 
     # =========================================================================
     # 7. MEASUREMENT LAB OVERLAY

@@ -153,20 +153,26 @@ def entry_to_observer(entry: CapitalEntry, ref_dt: Optional[datetime] = None) ->
     )
 
 
-def _try_windows_location_service(timeout_sec: float = 4.0) -> Optional[Tuple[float, float, float, float]]:
-    """Attempt Windows Location Service via PowerShell .NET GeoCoordinateWatcher (non-blocking, timeout safe)."""
+def _try_windows_location_service(timeout_sec: float = 8.0) -> Optional[Tuple[float, float, float, float]]:
+    """Attempt Windows Location Service with cold-start polling so 1st click succeeds immediately."""
     if sys.platform != "win32":
         return None
     ps = (
         "Add-Type -AssemblyName System.Device; "
-        "$w = New-Object System.Device.Location.GeoCoordinateWatcher; "
-        "$w.TryStart($false, [TimeSpan]::FromMilliseconds(2500)) | Out-Null; "
+        "$w = New-Object System.Device.Location.GeoCoordinateWatcher([System.Device.Location.GeoPositionAccuracy]::Default); "
+        "$w.Start($false); "
+        "for ($i = 0; $i -lt 24; $i++) { "
+        "  $c = $w.Position.Location; "
+        "  if (-not $c.IsUnknown) { break }; "
+        "  Start-Sleep -Milliseconds 250 "
+        "}; "
         "$c = $w.Position.Location; "
         "if (-not $c.IsUnknown) { "
         "  $alt = if ([double]::IsNaN($c.Altitude)) { 0 } else { $c.Altitude }; "
         "  $acc = if ([double]::IsNaN($c.HorizontalAccuracy)) { 0 } else { $c.HorizontalAccuracy }; "
         "  Write-Output \"$($c.Latitude)|$($c.Longitude)|$alt|$acc\" "
-        "}"
+        "}; "
+        "$w.Stop()"
     )
     try:
         res = subprocess.run(

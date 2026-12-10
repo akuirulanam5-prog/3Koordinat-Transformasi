@@ -1,4 +1,7 @@
-"""Interactive Daily Motion Chart (PyQtGraph) — 60 FPS Smooth Scrubbing & Clickable Astronomical Events."""
+"""Interactive Daily Motion Panel (Side-by-Side Layout):
+- Left Half (~56%): PyQtGraph Altitude/Azimuth Chart with generous top headroom & draggable vertical cursor (no bottom slider!)
+- Right Half (~44%): Clean 2-column grid of clickable astronomical event buttons (Astro/Nautical/Civil Dawn & Dusk, Sunrise, Golden Hour, Culmination, Sunset, Moonrise/Moonset).
+"""
 
 from __future__ import annotations
 
@@ -11,11 +14,11 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
-    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -42,20 +45,19 @@ EVENT_STYLES: Dict[str, Tuple[str, str]] = {
 
 
 class DailyMotionChartPanel(QFrame):
-    """Bottom interactive PyQtGraph chart with instant 60 FPS 3D scrubbing & clickable events."""
+    """Side-by-side interactive PyQtGraph chart (left) + organized clickable events grid (right)."""
 
     def __init__(self, state: AppState, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.state = state
         self._updating_cursor = False
-        self._event_hours: List[Tuple[str, float, float]] = []
         self.setObjectName("CardBox")
 
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 5, 6, 5)
-        root.setSpacing(4)
+        root.setSpacing(5)
 
-        # --- Row 1: Timeline, Date & Playback Controls ---
+        # --- Top Control Bar ---
         top = QHBoxLayout()
         top.setSpacing(4)
 
@@ -153,11 +155,13 @@ class DailyMotionChartPanel(QFrame):
 
         root.addLayout(top)
 
-        # --- Row 2: PyQtGraph PlotWidget ---
+        # --- Main Side-by-Side Body: LEFT = PyQtGraph Chart | RIGHT = Clickable Astronomical Events Grid ---
+        body_row = QHBoxLayout()
+        body_row.setSpacing(8)
+
         pg.setConfigOptions(antialias=True)
         self.plot = pg.PlotWidget()
-        self.plot.setMinimumHeight(130)
-        self.plot.setMaximumHeight(260)
+        self.plot.setMinimumHeight(155)
         self.plot.showGrid(x=True, y=True, alpha=0.18)
         self.plot.setMouseEnabled(x=False, y=False)
         self.plot.setMenuEnabled(False)
@@ -171,37 +175,37 @@ class DailyMotionChartPanel(QFrame):
             pen=pg.mkPen("#F8FAFC", width=2.2),
             hoverPen=pg.mkPen("#38BDF8", width=2.8),
         )
-        # Instant 60 FPS scrub while dragging; exact ephemeris commit on release!
         self.cursor_line.sigPositionChanged.connect(self._on_cursor_scrubbed)
         self.cursor_line.sigPositionChangeFinished.connect(self._on_cursor_finished)
         self.plot.addItem(self.cursor_line)
-        root.addWidget(self.plot, 1)
+        body_row.addWidget(self.plot, 56)
 
-        # --- Row 3: Scrollable Clickable Astronomical Event Chips (Sunrise, Twilights, Golden Hour, Culmination, Moonrise...) ---
-        chip_scroll = QScrollArea()
-        chip_scroll.setWidgetResizable(True)
-        chip_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        chip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        chip_scroll.setFixedHeight(40)
-        self.chip_container = QWidget()
-        self.chip_layout = QHBoxLayout(self.chip_container)
-        self.chip_layout.setContentsMargins(2, 2, 2, 2)
-        self.chip_layout.setSpacing(4)
-        chip_scroll.setWidget(self.chip_container)
-        root.addWidget(chip_scroll)
+        # Right side: Clean Scrollable Grid of Clickable Events (Dawn, Sunrise, Golden Hour, Culmination, Sunset, Dusk, Moon)
+        right_frame = QFrame()
+        right_frame.setStyleSheet("QFrame { background-color: #0E1626; border: 1px solid #1F2D42; border-radius: 5px; }")
+        rf_vl = QVBoxLayout(right_frame)
+        rf_vl.setContentsMargins(6, 5, 6, 5)
+        rf_vl.setSpacing(4)
 
-        # --- Row 4: Smooth Time Slider ---
-        bot = QHBoxLayout()
-        bot.setSpacing(8)
-        self.sld_time = QSlider(Qt.Horizontal)
-        self.sld_time.setRange(0, 1439)
-        self.sld_time.setValue(720)
-        self.sld_time.valueChanged.connect(self._on_slider_scrubbed)
-        self.sld_time.sliderReleased.connect(self._on_slider_released)
-        bot.addWidget(self.sld_time, 1)
-        root.addLayout(bot)
+        lbl_ev_hdr = QLabel("<b>Peristiwa Astronomis Hari Ini (Klik untuk Lompat)</b>")
+        lbl_ev_hdr.setStyleSheet("color: #93C5FD; font-size: 8.5pt; border: none;")
+        rf_vl.addWidget(lbl_ev_hdr)
 
-        # 30 FPS smooth playback timer using fast scrub path!
+        ev_scroll = QScrollArea()
+        ev_scroll.setWidgetResizable(True)
+        ev_scroll.setFrameShape(QFrame.NoFrame)
+        ev_scroll.setStyleSheet("background: transparent; border: none;")
+        self.ev_container = QWidget()
+        self.ev_grid = QGridLayout(self.ev_container)
+        self.ev_grid.setContentsMargins(0, 0, 2, 0)
+        self.ev_grid.setSpacing(4)
+        ev_scroll.setWidget(self.ev_container)
+        rf_vl.addWidget(ev_scroll, 1)
+
+        body_row.addWidget(right_frame, 44)
+        root.addLayout(body_row, 1)
+
+        # 30 FPS smooth playback timer
         self._play_timer = QTimer(self)
         self._play_timer.setInterval(33)
         self._play_timer.timeout.connect(self._play_tick)
@@ -221,7 +225,6 @@ class DailyMotionChartPanel(QFrame):
             self._play_timer.start()
         else:
             self._play_timer.stop()
-            # Commit exact ephemeris upon pause
             t = self.state.time
             self.state.set_local_hour(t.hour + t.minute / 60.0 + t.second / 3600.0)
 
@@ -250,16 +253,7 @@ class DailyMotionChartPanel(QFrame):
             return
         self.state.set_local_hour(float(self.cursor_line.value()))
 
-    def _on_slider_scrubbed(self, minutes_val: int) -> None:
-        if self._updating_cursor:
-            return
-        self.state.scrub_local_hour(minutes_val / 60.0)
-
-    def _on_slider_released(self) -> None:
-        self.state.set_local_hour(self.sld_time.value() / 60.0)
-
     def jump_to_event(self, label: str, local_hour: float) -> None:
-        """Jump immediately to a clicked astronomical event (Sunrise, Twilight, Culmination, Moonrise, etc.)."""
         self.state.set_local_hour(local_hour)
         self.state.status_updated.emit(f"Lompat ke peristiwa: {label}")
 
@@ -268,8 +262,7 @@ class DailyMotionChartPanel(QFrame):
             return
         data = points[0].data()
         if isinstance(data, tuple) and len(data) == 2:
-            label, hr = data
-            self.jump_to_event(str(label), float(hr))
+            self.jump_to_event(str(data[0]), float(data[1]))
 
     def sync_cursor_from_state(self) -> None:
         t = self.state.time
@@ -277,31 +270,30 @@ class DailyMotionChartPanel(QFrame):
         self._updating_cursor = True
         try:
             self.cursor_line.setValue(h)
-            self.sld_time.setValue(min(1439, max(0, int(round(h * 60.0)))))
             self.lbl_date_time.setText(
                 f"{t.year:04d}-{t.month:02d}-{t.day:02d}  {t.hour:02d}:{t.minute:02d}:{int(t.second):02d}"
             )
         finally:
             self._updating_cursor = False
 
-    def _rebuild_event_chips(self, events_list: List[Tuple[str, str, float, str]]) -> None:
-        while self.chip_layout.count():
-            item = self.chip_layout.takeAt(0)
+    def _rebuild_event_grid(self, events_list: List[Tuple[str, str, float, str]]) -> None:
+        while self.ev_grid.count():
+            item = self.ev_grid.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
 
-        for short_name, time_hm, hr, col in events_list:
-            btn = QPushButton(f"{short_name} {time_hm}")
-            btn.setObjectName("ViewportMiniBtn")
-            btn.setToolTip(f"Klik untuk melompat langsung ke {short_name} ({time_hm})")
+        cols = 3
+        for idx, (short_name, time_hm, hr, col) in enumerate(events_list):
+            btn = QPushButton(f"{short_name}\n{time_hm}")
+            btn.setToolTip(f"Klik untuk melompat tepat ke {short_name} ({time_hm})")
             btn.setStyleSheet(
-                f"QPushButton {{ border: 1px solid {col}; color: #F1F5F9; padding: 2px 7px; font-size: 7.8pt; background-color: #131D2E; }}"
-                f"QPushButton:hover {{ background-color: {col}; color: #0B111C; font-weight: 600; }}"
+                f"QPushButton {{ border: 1px solid {col}; color: #F1F5F9; padding: 3px 5px; "
+                f"font-size: 7.8pt; background-color: #131D2E; border-radius: 4px; }}"
+                f"QPushButton:hover {{ background-color: {col}; color: #0B111C; font-weight: 700; }}"
             )
             btn.clicked.connect(lambda _c=False, lb=f"{short_name} ({time_hm})", h_val=hr: self.jump_to_event(lb, h_val))
-            self.chip_layout.addWidget(btn)
-        self.chip_layout.addStretch(1)
+            self.ev_grid.addWidget(btn, idx // cols, idx % cols)
 
     def refresh_chart(self) -> None:
         is_dark = self.state.theme == "dark"
@@ -317,17 +309,18 @@ class DailyMotionChartPanel(QFrame):
         focus = str(self.cmb_focus_body.currentData() or "active")
 
         if mode == "altitude":
-            self.plot.setYRange(-90, 90, padding=0.02)
+            # Generous top padding (+108°) so peak & Culmination label NEVER get clipped at top!
+            self.plot.setYRange(-92, 108, padding=0.02)
             self.plot.setXRange(0, 24, padding=0.01)
             self.plot.setLabel("left", "Alt (°)")
             self.plot.setLabel("bottom", "Waktu Lokal (Jam)")
             bands = (
                 (6.0, 90.0, (37, 99, 235, 22)),
-                (0.0, 6.0, (251, 191, 36, 28)),     # Golden Hour (+0°..+6°)
-                (-6.0, 0.0, (245, 158, 11, 34)),    # Civil Twilight
-                (-12.0, -6.0, (59, 130, 246, 28)),  # Nautical Twilight
-                (-18.0, -12.0, (30, 58, 138, 36)),  # Astronomical Twilight
-                (-90.0, -18.0, (15, 23, 42, 48)),   # Night
+                (0.0, 6.0, (251, 191, 36, 28)),
+                (-6.0, 0.0, (245, 158, 11, 34)),
+                (-12.0, -6.0, (59, 130, 246, 28)),
+                (-18.0, -12.0, (30, 58, 138, 36)),
+                (-90.0, -18.0, (15, 23, 42, 48)),
             )
             for lo, hi, rgba in bands:
                 reg = pg.LinearRegionItem([lo, hi], orientation="horizontal", movable=False, brush=pg.mkBrush(*rgba), pen=pg.mkPen(None))
@@ -341,7 +334,7 @@ class DailyMotionChartPanel(QFrame):
             ):
                 self.plot.addItem(pg.InfiniteLine(pos=yv, angle=0, movable=False, pen=pg.mkPen(col, width=1.0, style=style)))
         else:
-            self.plot.setYRange(0, 360, padding=0.02)
+            self.plot.setYRange(-10, 375, padding=0.02)
             self.plot.setXRange(0, 24, padding=0.01)
             self.plot.setLabel("left", "Az (°)")
             self.plot.setLabel("bottom", "Waktu Lokal (Jam)")
@@ -374,7 +367,7 @@ class DailyMotionChartPanel(QFrame):
                             "data": (f"{short_lbl} ({ev.time_str[:5]})", ev.local_hour),
                         })
                         if ev.event_type in ("sunrise", "sunset", "upper_culmination"):
-                            txt = pg.TextItem(f"{short_lbl} {ev.time_str[:5]}", color="#F8FAFC" if is_dark else "#0F172A", anchor=(0.5, 1.3))
+                            txt = pg.TextItem(f"{short_lbl} {ev.time_str[:5]}", color="#F8FAFC" if is_dark else "#0F172A", anchor=(0.5, 1.2))
                             txt.setPos(ev.local_hour, ev.altitude_deg)
                             self.plot.addItem(txt)
             else:
@@ -386,7 +379,6 @@ class DailyMotionChartPanel(QFrame):
                     hrs = np.insert(hrs, jumps + 1, np.nan)
                 self.plot.plot(hrs, az, pen=pen, name=tr.name_id)
 
-        # Also add Moon rise/culmination/set chips when Moon is available
         if "Moon" in ds.tracks and "Sun" in body_ids:
             for ev in ds.tracks["Moon"].events:
                 if ev.event_type in ("rise", "set", "upper_culmination"):
@@ -399,5 +391,5 @@ class DailyMotionChartPanel(QFrame):
             self.plot.addItem(scatter)
 
         chip_entries.sort(key=lambda x: x[2])
-        self._rebuild_event_chips(chip_entries)
+        self._rebuild_event_grid(chip_entries)
         self.sync_cursor_from_state()

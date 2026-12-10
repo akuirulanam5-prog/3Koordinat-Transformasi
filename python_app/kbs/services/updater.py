@@ -18,7 +18,9 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -32,12 +34,17 @@ from PySide6.QtCore import QObject, QRunnable, Signal
 
 from kbs.app_meta import (
     ALLOWED_DOWNLOAD_HOSTS,
+    EXECUTABLE_NAME,
     GITHUB_API_ALL_RELEASES,
     GITHUB_API_LATEST_RELEASE,
     GITHUB_RELEASES_URL,
     INSTALLER_PREFIX,
     PRODUCT_NAME,
+    UPDATER_EXECUTABLE_NAME,
     VERSION,
+    get_update_log_path,
+    get_update_result_path,
+    get_updates_dir,
 )
 
 logger = logging.getLogger("qelhora.updater")
@@ -101,11 +108,13 @@ def is_trusted_https_url(url: str) -> bool:
 
 
 def should_auto_check(frequency: str, last_check_iso: str) -> bool:
-    if frequency in ("manual", "disabled"):
+    """Return True when automatic update checking should run on this startup."""
+    freq = (frequency or "startup").strip().lower()
+    if freq in ("manual", "disabled"):
         return False
-    if frequency == "startup":
+    if freq == "startup":
         return True
-    # default '24h'
+    # Optional 24h throttle if user explicitly selects '24h'
     if not last_check_iso:
         return True
     try:
@@ -301,20 +310,46 @@ def verify_file_sha256(path: Path, expected_hex: str) -> bool:
     return compute_file_sha256(path) == exp
 
 
+def check_authenticode_signature(path: Path) -> Dict[str, Any]:
+    """Optional Windows Authenticode inspection (informational extra layer alongside SHA-256)."""
+    if os.name != "nt" or not path.exists():
+        return {"checked": False, "status": "NotApplicable", "signer": ""}
+    try:
+        cmd = [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            f"$s = Get-AuthenticodeSignature -FilePath '{str(path)}'; "
+            "Write-Output ($s.Status.ToString() + '|' + ($s.SignerCertificate.Subject))",
+        ]
+        cp = subprocess.run(cmd, capture_output=True, text=True, timeout=6, creationflags=0x08000000)
+        parts = (cp.stdout or "").strip().split("|", 1)
+        return {
+            "checked": True,
+            "status": parts[0] if parts else "Unknown",
+            "signer": parts[1] if len(parts) > 1 else "",
+        }
+    except Exception:
+        return {"checked": False, "status": "Unavailable", "signer": ""}
+
+
 def download_and_verify_installer(
     release: UpdateReleaseInfo,
     progress_cb: Optional[Callable[[int, int], None]] = None,
+    detailed_progress_cb: Optional[Callable[[int, int, float, float], None]] = None,
     cancel_flag: Optional[Callable[[], bool]] = None,
     dest_dir: Optional[Path] = None,
     timeout_sec: float = 30.0,
 ) -> Path:
-    """Download installer over trusted HTTPS and enforce mandatory SHA-256 verification."""
+    """Download installer over trusted HTTPS into %LOCALAPPDATA%\\QELHORA\\Updates and enforce SHA-256."""
     if not release.installer_url or not release.installer_name:
         raise RuntimeError("Asset installer Windows (.exe) tidak ditemukan pada rilis ini.")
     if not is_trusted_https_url(release.installer_url):
         raise RuntimeError("URL unduhan ditolak karena bukan berasal dari domain HTTPS GitHub resmi.")
+    if not release.installer_name.lower().endswith(".exe"):
+        raise RuntimeError("Asset unduhan bukan berkas installer Windows (.exe) yang valid.")
 
-    # Resolve expected SHA-256 (either from release metadata digest or companion .sha256 file)
+    # Resolve expected SHA-256 (either from release metadata digest or companion .sha256 / SHA256SUMS.txt)
     expected_hash = release.expected_sha256
     if not expected_hash and release.checksum_url:
         if not is_trusted_https_url(release.checksum_url):
@@ -329,7 +364,7 @@ def download_and_verify_installer(
             "silakan buka halaman GitHub Release untuk verifikasi manual."
         )
 
-    target_dir = dest_dir or (Path(tempfile.gettempdir()) / "QELHORA_Updates")
+    target_dir = dest_dir or get_updates_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
 
     # Check free disk space (require at least 2x installer size or 250 MB)
@@ -343,20 +378,38 @@ def download_and_verify_installer(
 
     req = urllib.request.Request(release.installer_url, headers={"User-Agent": f"{PRODUCT_NAME}/{VERSION}"})
     downloaded = 0
-    with urllib.request.urlopen(req, timeout=timeout_sec) as resp, part_file.open("wb") as fp:
-        total = int(resp.headers.get("Content-Length") or release.installer_size_bytes or 0)
-        while True:
-            if cancel_flag and cancel_flag():
-                fp.close()
-                part_file.unlink(missing_ok=True)
-                raise RuntimeError("Unduhan dibatalkan oleh pengguna.")
-            chunk = resp.read(128 * 1024)
-            if not chunk:
-                break
-            fp.write(chunk)
-            downloaded += len(chunk)
-            if progress_cb:
-                progress_cb(downloaded, total)
+    t_start = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp, part_file.open("wb") as fp:
+            status_code = getattr(resp, "status", 200)
+            if status_code and int(status_code) >= 400:
+                raise RuntimeError(f"Unduhan gagal dengan status HTTP {status_code}.")
+            total = int(resp.headers.get("Content-Length") or release.installer_size_bytes or 0)
+            while True:
+                if cancel_flag and cancel_flag():
+                    raise RuntimeError("Unduhan dibatalkan oleh pengguna.")
+                chunk = resp.read(128 * 1024)
+                if not chunk:
+                    break
+                fp.write(chunk)
+                downloaded += len(chunk)
+                elapsed = max(0.05, time.monotonic() - t_start)
+                speed_bps = downloaded / elapsed
+                eta_sec = ((total - downloaded) / speed_bps) if (total > downloaded and speed_bps > 1.0) else 0.0
+                if progress_cb:
+                    progress_cb(downloaded, total)
+                if detailed_progress_cb:
+                    detailed_progress_cb(downloaded, total, speed_bps, eta_sec)
+    except Exception:
+        part_file.unlink(missing_ok=True)
+        raise
+
+    if release.installer_size_bytes > 0 and downloaded != release.installer_size_bytes:
+        part_file.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Ukuran berkas unduhan tidak sesuai metadata ({downloaded} vs {release.installer_size_bytes} bytes). "
+            "Berkas yang tidak lengkap telah dihapus."
+        )
 
     if not verify_file_sha256(part_file, expected_hash):
         part_file.unlink(missing_ok=True)
@@ -365,8 +418,163 @@ def download_and_verify_installer(
     if dest_file.exists():
         dest_file.unlink()
     part_file.rename(dest_file)
-    logger.info("Verified installer SHA-256 OK: %s", dest_file)
+    sig_info = check_authenticode_signature(dest_file)
+    logger.info("Verified installer SHA-256 OK: %s (Authenticode=%s)", dest_file, sig_info.get("status"))
     return dest_file
+
+
+@dataclass(frozen=True)
+class UpdateCompletionResult:
+    status: Literal["success", "cancelled", "failed"]
+    exit_code: int
+    message: str
+    previous_version: str
+    new_version: str
+    installer_path: str
+    release_notes: str
+    log_path: str
+    timestamp_utc: str
+    version_verified: bool
+
+
+def locate_updater_helper_binary() -> Optional[Path]:
+    """Find installed QELHORA-Updater.exe next to QELHORA.exe (or in dist/ for dev builds)."""
+    if getattr(sys, "frozen", False):
+        cand = Path(sys.executable).resolve().parent / UPDATER_EXECUTABLE_NAME
+        if cand.exists():
+            return cand
+    dev_cand = Path(__file__).resolve().parents[2] / "dist" / "QELHORA" / UPDATER_EXECUTABLE_NAME
+    if dev_cand.exists():
+        return dev_cand
+    return None
+
+
+def prepare_and_launch_self_update(
+    installer_path: Path,
+    expected_sha256: str,
+    new_version: str,
+    release_notes: str = "",
+    auto_restart: bool = True,
+    installer_args: str = "/CLOSEAPPLICATIONS /NORESTART",
+) -> Path:
+    """Copy QELHORA-Updater.exe to temp run folder, verify installer SHA-256, and launch detached."""
+    if not installer_path.exists():
+        raise FileNotFoundError(f"Installer tidak ditemukan: {installer_path}")
+    if not verify_file_sha256(installer_path, expected_sha256):
+        raise RuntimeError("Verifikasi SHA-256 gagal sebelum menjalankan updater. Instalasi dibatalkan.")
+
+    updates_dir = get_updates_dir()
+    run_dir = updates_dir / "run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    # Save release notes for post-update popup
+    notes_file = run_dir / "release_notes.md"
+    notes_file.write_text(release_notes or "", encoding="utf-8")
+
+    # Target executable to relaunch after installation
+    if getattr(sys, "frozen", False):
+        target_exe = Path(sys.executable).resolve()
+    else:
+        target_exe = Path(__file__).resolve().parents[2] / "dist" / "QELHORA" / EXECUTABLE_NAME
+
+    result_file = get_update_result_path()
+    log_file = get_update_log_path()
+
+    helper_src = locate_updater_helper_binary()
+    common_args = [
+        "--pid",
+        str(os.getpid()),
+        "--installer",
+        str(installer_path),
+        "--sha256",
+        expected_sha256.strip().lower(),
+        "--prev-version",
+        VERSION,
+        "--new-version",
+        new_version,
+        "--target-exe",
+        str(target_exe),
+        "--result-file",
+        str(result_file),
+        "--log-file",
+        str(log_file),
+        "--notes-file",
+        str(notes_file),
+        "--installer-args",
+        installer_args,
+    ]
+    if auto_restart:
+        common_args.append("--restart")
+
+    if helper_src is not None:
+        helper_copy = run_dir / UPDATER_EXECUTABLE_NAME
+        shutil.copy2(helper_src, helper_copy)
+        cmd = [str(helper_copy)] + common_args
+    else:
+        # Dev mode fallback: copy updater_helper.py to run_dir and execute with Python 3.10
+        py_src = Path(__file__).resolve().parents[1] / "updater_helper.py"
+        py_copy = run_dir / "updater_helper.py"
+        shutil.copy2(py_src, py_copy)
+        cmd = [sys.executable, str(py_copy)] + common_args
+
+    creationflags = (0x00000008 | 0x00000200) if os.name == "nt" else 0
+    subprocess.Popen(cmd, cwd=str(run_dir), creationflags=creationflags)
+    logger.info("Launched detached updater helper: %s", cmd[0])
+    return installer_path
+
+
+def consume_pending_update_result(
+    result_path: Optional[Path] = None,
+    current_version: str = VERSION,
+) -> Optional[UpdateCompletionResult]:
+    """Read and clear update_result.json after restart, verifying installed version and cleaning temp files."""
+    rp = result_path or get_update_result_path()
+    if not rp.exists():
+        return None
+    try:
+        data = json.loads(rp.read_text(encoding="utf-8"))
+    except Exception:
+        rp.unlink(missing_ok=True)
+        return None
+    rp.unlink(missing_ok=True)
+
+    status = str(data.get("status", "failed"))
+    if status not in ("success", "cancelled", "failed"):
+        status = "failed"
+    new_ver = str(data.get("new_version", ""))
+    cur_v = parse_semver(current_version)
+    new_v = parse_semver(new_ver)
+    ver_ok = bool(cur_v is not None and new_v is not None and cur_v >= new_v)
+
+    inst_path = str(data.get("installer_path", ""))
+    if status == "success" and ver_ok and inst_path:
+        # Clean up verified installer after successful upgrade (keep on failure for Retry!)
+        try:
+            Path(inst_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    if status == "success" and not ver_ok:
+        status = "failed"
+        msg = (
+            f"Installer selesai, namun versi terpasang masih {current_version} (target: {new_ver}). "
+            "Silakan coba ulang instalasi."
+        )
+    else:
+        msg = str(data.get("message", ""))
+
+    return UpdateCompletionResult(
+        status=status,  # type: ignore[arg-type]
+        exit_code=int(data.get("exit_code", -1)),
+        message=msg,
+        previous_version=str(data.get("previous_version", "")),
+        new_version=new_ver,
+        installer_path=inst_path,
+        release_notes=str(data.get("release_notes", "")),
+        log_path=str(data.get("log_path", str(get_update_log_path()))),
+        timestamp_utc=str(data.get("timestamp_utc", "")),
+        version_verified=ver_ok,
+    )
 
 
 def launch_verified_installer(installer_path: Path) -> None:
@@ -391,19 +599,25 @@ class UpdateCheckWorker(QRunnable):
 
     def run(self) -> None:
         res = fetch_github_releases(self.channel)
-        self.signals.finished.emit(res)
+        try:
+            self.signals.finished.emit(res)
+        except RuntimeError:
+            pass
 
 
 class UpdateDownloadSignals(QObject):
     progress = Signal(int, int)
-    finished = Signal(str)
+    progress_detailed = Signal(int, int, float, float)  # downloaded, total, speed_bps, eta_sec
+    verifying = Signal()
+    finished = Signal(str, str)  # installer_path, verified_sha256
     failed = Signal(str)
 
 
 class UpdateDownloadWorker(QRunnable):
-    def __init__(self, release: UpdateReleaseInfo) -> None:
+    def __init__(self, release: UpdateReleaseInfo, dest_dir: Optional[Path] = None) -> None:
         super().__init__()
         self.release = release
+        self.dest_dir = dest_dir
         self._cancelled = False
         self.signals = UpdateDownloadSignals()
 
@@ -414,9 +628,21 @@ class UpdateDownloadWorker(QRunnable):
         try:
             out = download_and_verify_installer(
                 self.release,
-                progress_cb=lambda d, t: self.signals.progress.emit(d, t),
+                progress_cb=lambda d, t: self._safe_emit(self.signals.progress, d, t),
+                detailed_progress_cb=lambda d, t, s, e: self._safe_emit(
+                    self.signals.progress_detailed, d, t, s, e
+                ),
                 cancel_flag=lambda: self._cancelled,
+                dest_dir=self.dest_dir,
             )
-            self.signals.finished.emit(str(out))
+            verified_sha = compute_file_sha256(out)
+            self._safe_emit(self.signals.finished, str(out), verified_sha)
         except Exception as exc:
-            self.signals.failed.emit(str(exc))
+            self._safe_emit(self.signals.failed, str(exc))
+
+    @staticmethod
+    def _safe_emit(sig, *args) -> None:
+        try:
+            sig.emit(*args)
+        except RuntimeError:
+            pass

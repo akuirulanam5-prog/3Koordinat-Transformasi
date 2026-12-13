@@ -2,9 +2,9 @@
 ; Preserves AppId from Koordinat Bola Langit v2.x so existing users upgrade smoothly without duplicate installs.
 
 #define MyAppName "QELHORA"
-#define MyAppVersion "2.4.0"
+#define MyAppVersion "2.4.1"
 #define MyAppPublisher "QELHORA Astronomy Project"
-#define MyAppURL "https://github.com/akuirulanam5-prog/Koordinat"
+#define MyAppURL "https://github.com/akuirulanam5-prog/3Koordinat-Transformasi"
 #define MyAppExeName "QELHORA.exe"
 
 [Setup]

@@ -21,8 +21,8 @@ BRAND_EXPLANATION: str = (
 )
 LEGACY_PRODUCT_NAME: str = "Koordinat Bola Langit"
 
-VERSION: str = "2.4.0"
-BUILD_NUMBER: str = "20261213.1"
+VERSION: str = "2.4.1"
+BUILD_NUMBER: str = "20261213.2"
 BUILD_DATE: str = "2026-12-13"
 RELEASE_CHANNEL: str = "Stable"  # Stable | Beta
 GIT_COMMIT: str = "HEAD"
@@ -34,7 +34,7 @@ UPDATER_EXECUTABLE_NAME: str = "QELHORA-Updater.exe"
 INSTALLER_PREFIX: str = "QELHORA-Setup-"
 
 GITHUB_OWNER: str = "akuirulanam5-prog"
-GITHUB_REPO: str = "Koordinat"
+GITHUB_REPO: str = "3Koordinat-Transformasi"
 GITHUB_REPO_URL: str = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}"
 GITHUB_ISSUES_URL: str = f"{GITHUB_REPO_URL}/issues"
 GITHUB_RELEASES_URL: str = f"{GITHUB_REPO_URL}/releases"

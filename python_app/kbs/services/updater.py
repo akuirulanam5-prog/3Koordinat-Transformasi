@@ -13,6 +13,7 @@ Features:
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -339,9 +340,10 @@ def download_and_verify_installer(
     detailed_progress_cb: Optional[Callable[[int, int, float, float], None]] = None,
     cancel_flag: Optional[Callable[[], bool]] = None,
     dest_dir: Optional[Path] = None,
-    timeout_sec: float = 30.0,
+    timeout_sec: float = 60.0,
+    max_retries: int = 5,
 ) -> Path:
-    """Download installer over trusted HTTPS into %LOCALAPPDATA%\\QELHORA\\Updates and enforce SHA-256."""
+    """Download installer over trusted HTTPS into %LOCALAPPDATA%\\QELHORA\\Updates with Range resume & SHA-256."""
     if not release.installer_url or not release.installer_name:
         raise RuntimeError("Asset installer Windows (.exe) tidak ditemukan pada rilis ini.")
     if not is_trusted_https_url(release.installer_url):
@@ -376,33 +378,88 @@ def download_and_verify_installer(
     dest_file = target_dir / release.installer_name
     part_file = target_dir / (release.installer_name + ".part")
 
-    req = urllib.request.Request(release.installer_url, headers={"User-Agent": f"{PRODUCT_NAME}/{VERSION}"})
+    # Start fresh for new download attempt; resume across transient socket aborts (e.g. WinError 10053)
+    part_file.unlink(missing_ok=True)
     downloaded = 0
+    total = int(release.installer_size_bytes or 0)
     t_start = time.monotonic()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp, part_file.open("wb") as fp:
-            status_code = getattr(resp, "status", 200)
-            if status_code and int(status_code) >= 400:
-                raise RuntimeError(f"Unduhan gagal dengan status HTTP {status_code}.")
-            total = int(resp.headers.get("Content-Length") or release.installer_size_bytes or 0)
-            while True:
-                if cancel_flag and cancel_flag():
-                    raise RuntimeError("Unduhan dibatalkan oleh pengguna.")
-                chunk = resp.read(128 * 1024)
-                if not chunk:
-                    break
-                fp.write(chunk)
-                downloaded += len(chunk)
-                elapsed = max(0.05, time.monotonic() - t_start)
-                speed_bps = downloaded / elapsed
-                eta_sec = ((total - downloaded) / speed_bps) if (total > downloaded and speed_bps > 1.0) else 0.0
-                if progress_cb:
-                    progress_cb(downloaded, total)
-                if detailed_progress_cb:
-                    detailed_progress_cb(downloaded, total, speed_bps, eta_sec)
-    except Exception:
+    last_err: Optional[Exception] = None
+
+    for attempt in range(1, max(1, int(max_retries)) + 1):
+        if cancel_flag and cancel_flag():
+            part_file.unlink(missing_ok=True)
+            raise RuntimeError("Unduhan dibatalkan oleh pengguna.")
+
+        headers = {
+            "User-Agent": f"{PRODUCT_NAME}/{VERSION}",
+            "Connection": "close",
+        }
+        if downloaded > 0:
+            headers["Range"] = f"bytes={downloaded}-"
+
+        req = urllib.request.Request(release.installer_url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                status_code = int(getattr(resp, "status", 200) or 200)
+                if status_code >= 400:
+                    raise RuntimeError(f"Unduhan gagal dengan status HTTP {status_code}.")
+
+                # If server ignored Range (200 instead of 206), restart file cleanly from byte 0
+                if downloaded > 0 and status_code != 206:
+                    downloaded = 0
+                    mode = "wb"
+                else:
+                    mode = "ab" if downloaded > 0 else "wb"
+
+                cl = int(resp.headers.get("Content-Length") or 0)
+                if total <= 0 and cl > 0:
+                    total = downloaded + cl
+
+                with part_file.open(mode) as fp:
+                    while True:
+                        if cancel_flag and cancel_flag():
+                            raise RuntimeError("Unduhan dibatalkan oleh pengguna.")
+                        chunk = resp.read(256 * 1024)
+                        if not chunk:
+                            break
+                        fp.write(chunk)
+                        downloaded += len(chunk)
+                        elapsed = max(0.05, time.monotonic() - t_start)
+                        speed_bps = downloaded / elapsed
+                        eta_sec = ((total - downloaded) / speed_bps) if (total > downloaded and speed_bps > 1.0) else 0.0
+                        if progress_cb:
+                            progress_cb(downloaded, total)
+                        if detailed_progress_cb:
+                            detailed_progress_cb(downloaded, total, speed_bps, eta_sec)
+            last_err = None
+            break
+        except PermissionError:
+            part_file.unlink(missing_ok=True)
+            raise
+        except RuntimeError:
+            part_file.unlink(missing_ok=True)
+            raise
+        except (
+            urllib.error.URLError,
+            ConnectionError,
+            TimeoutError,
+            http.client.IncompleteRead,
+            OSError,
+        ) as exc:
+            last_err = exc
+            logger.warning(
+                "Download attempt %d/%d interrupted at %d bytes (%s); retrying with Range resume...",
+                attempt,
+                max_retries,
+                downloaded,
+                exc,
+            )
+            if attempt < max_retries:
+                time.sleep(min(2.0, 0.35 * attempt))
+
+    if last_err is not None:
         part_file.unlink(missing_ok=True)
-        raise
+        raise last_err
 
     if release.installer_size_bytes > 0 and downloaded != release.installer_size_bytes:
         part_file.unlink(missing_ok=True)

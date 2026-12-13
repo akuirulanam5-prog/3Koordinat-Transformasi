@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada QELHORA dicatat dalam dokumen ini mengikuti Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [2.4.1] — 2026-12-13
+
+### Fixed
+- **Resilient In-App Update Download (`WinError 10053` Auto-Resume)**: menambahkan dukungan **HTTP Range Resume + Retry otomatis hingga 5×** dengan backoff pada `download_and_verify_installer()` agar unduhan installer besar (~165 MB) otomatis menyambung kembali jika koneksi terputus sementara oleh host/jaringan Windows.
+- **Repository URL Updated**: memperbarui endpoint resmi ke `akuirulanam5-prog/3Koordinat-Transformasi` agar tidak melewati redirect tambahan.
+
 ## [2.4.0] — 2026-12-13
 
 ### Added

@@ -169,6 +169,74 @@ def _add_moon_with_phase(
     )
 
 
+
+def update_observer_overlay(plotter: pv.Plotter, viewport_id: ViewportId, state: AppState) -> bool:
+    """Update the observer overlay (horizon, meridian, zenith, LST marker, hour angle) IN PLACE.
+
+    Uses the SAME master-clock time (state.time) and the same matrix builders as the transformation
+    engine, so every viewport shows one consistent instant. Cost is well under 1 ms.
+    Returns True when something was updated (caller should render).
+    """
+    from types import SimpleNamespace
+
+    from kbs.core.astronomical_time import compute_time_state
+    from kbs.core.coordinates import matrix_equatorial_to_horizon
+
+    ov = getattr(plotter, "_kbs_observer_overlay", None)
+    res0 = state.result
+    if not ov or not res0.valid:
+        return False
+
+    ts = compute_time_state(state.time, state.observer, state.model_mode, state.custom_obliquity_deg)
+    lat = math.radians(state.observer.latitude_deg)
+    lst_rad = math.radians(ts.active_lst_deg)
+    m_eq_hor = matrix_equatorial_to_horizon(lat, lst_rad)
+    m_ecl_hor = m_eq_hor @ res0.m_eq_to_ecl.T
+    rl = SimpleNamespace(m_eq_to_hor=m_eq_hor, m_ecl_to_hor=m_ecl_hor, m_eq_to_ecl=res0.m_eq_to_ecl)
+    view_frame: CoordinateSystemId = viewport_id  # type: ignore[assignment]
+    segs = int(ov["segs"])  # type: ignore[arg-type]
+
+    def conv(v: Vec3, src: CoordinateSystemId) -> Vec3:
+        return _to_view_frame(v, src, view_frame, rl)  # type: ignore[arg-type]
+
+    def set_pts(poly: pv.PolyData, pts: np.ndarray, closed: bool = True) -> None:
+        new_poly = _polyline(pts, closed=closed)
+        poly.points[:] = new_poly.points
+        poly.Modified()
+
+    v_zen = conv(vec3(0.0, 0.0, 1.0), "horizon")
+    v_west = conv(vec3(0.0, 1.0, 0.0), "horizon")
+    if "horizon" in ov:
+        set_pts(ov["horizon"], sample_great_circle(v_zen, segs))  # type: ignore[arg-type]
+    set_pts(ov["meridian"], sample_great_circle(v_west, segs))  # type: ignore[arg-type]
+    ov["zenith_actor"].SetPosition(*[float(x) for x in v_zen])  # type: ignore[attr-defined]
+    v_lst = conv(vec3(math.cos(lst_rad), math.sin(lst_rad), 0.0), "equatorial")
+    ov["lst_actor"].SetPosition(*[float(x) for x in v_lst])  # type: ignore[attr-defined]
+
+    lst_h = ts.active_lst_deg / 15.0
+    txt = f"LST {int(lst_h):02d}h{int((lst_h % 1) * 60):02d}m{int(((lst_h * 60) % 1) * 60):02d}s"
+    sel = next((b for b in state.bodies if b.body_id == state.selected_object_id), None)
+    if sel is not None:
+        ve = np.asarray(sel.v_equatorial, dtype=np.float64)
+        ra_sel = math.atan2(float(ve[1]), float(ve[0]))
+        v_foot = conv(vec3(math.cos(ra_sel), math.sin(ra_sel), 0.0), "equatorial")
+        n_ncp = conv(vec3(0.0, 0.0, 1.0), "equatorial")
+        n_hc = np.cross(n_ncp, conv(ve, "equatorial"))
+        if float(np.linalg.norm(n_hc)) > 1e-6:
+            set_pts(ov["hour_circle"], sample_great_circle(n_hc, segs))  # type: ignore[arg-type]
+        if float(np.linalg.norm(v_foot - v_lst)) > 1e-6:
+            arc = sample_great_circle_arc(v_lst, v_foot, int(ov["arc_n"]))  # type: ignore[arg-type]
+            set_pts(ov["ha_arc"], arc, closed=False)  # type: ignore[arg-type]
+        ha_deg = ((math.degrees(lst_rad) - math.degrees(ra_sel) + 180.0) % 360.0) - 180.0
+        txt += f" | HA({sel.body_id}) {ha_deg:+.2f}\u00b0"
+    txt_act = ov["text"]
+    if hasattr(txt_act, "SetText"):
+        txt_act.SetText(1, txt)  # vtkCornerAnnotation LowerRight = 1
+    elif hasattr(txt_act, "SetInput"):
+        txt_act.SetInput(txt)  # type: ignore[attr-defined]
+    return True
+
+
 def populate_celestial_scene(
     plotter: pv.Plotter,
     viewport_id: ViewportId,
@@ -277,17 +345,21 @@ def populate_celestial_scene(
             plotter.add_mesh(mer, color=COLOR_MERIDIAN, line_width=1.8, opacity=0.75, name="observer_meridian")
 
         if layers.get("altitudeCircles", True):
-            for alt_deg in (30.0, 60.0):
+            alt_list = (15.0, 30.0, 45.0, 60.0, 75.0) if viewport_id == "horizon" else (30.0, 60.0)
+            for alt_deg in alt_list:
                 sc = _polyline(sample_small_circle(v_zenith, alt_deg * DEG2RAD, segs), closed=True)
-                plotter.add_mesh(sc, color=COLOR_HORIZON, line_width=1.0, opacity=0.32, name=f"alt_circle_{int(alt_deg)}")
+                op = 0.34 if int(alt_deg) % 30 == 0 else 0.18
+                plotter.add_mesh(sc, color=COLOR_HORIZON, line_width=1.0, opacity=op, name=f"alt_circle_{int(alt_deg)}")
 
         if layers.get("azimuthLines", True):
-            for az_deg in (45.0, 90.0, 135.0):
+            az_list = (30.0, 60.0, 90.0, 120.0, 150.0) if viewport_id == "horizon" else (45.0, 90.0, 135.0)
+            for az_deg in az_list:
                 az_rad = az_deg * DEG2RAD
                 n_loc = vec3(-math.sin(az_rad), -math.cos(az_rad), 0.0)
                 n_view = _to_view_frame(n_loc, "horizon", view_frame, res)
                 vc = _polyline(sample_great_circle(n_view, segs), closed=True)
-                plotter.add_mesh(vc, color=COLOR_HORIZON, line_width=0.9, opacity=0.22, name=f"az_line_{int(az_deg)}")
+                op = 0.28 if int(az_deg) == 90 else 0.18
+                plotter.add_mesh(vc, color=COLOR_HORIZON, line_width=0.9, opacity=op, name=f"az_line_{int(az_deg)}")
 
         if layers.get("verticalCircles", True) and state.target_enabled:
             # Vertical circle through target X and Zenith
@@ -303,6 +375,50 @@ def populate_celestial_scene(
             plotter.add_mesh(pv.Sphere(radius=0.017, center=tuple(v_scp)), color=COLOR_EQUATOR, name="local_scp")
             add_label(v_ncp, "KLU (NCP)", 1.11)
             add_label(v_scp, "KLS (SCP)", 1.11)
+
+    # =========================================================================
+    # 2b. OBSERVER OVERLAY inside the Equatorial / Ecliptic spheres (time-dependent!)
+    #     The RA/Dec and lambda/beta grids are fixed in their own frames; what moves with the master
+    #     clock is the OBSERVER: horizon circle, local meridian, zenith and the LST marker (+ hour angle
+    #     of the selected body). Meshes are registered in plotter._kbs_observer_overlay so they can be
+    #     updated IN PLACE every tick (a full scene rebuild costs seconds and must not run during Play).
+    # =========================================================================
+    plotter._kbs_observer_overlay = None  # type: ignore[attr-defined]
+    if viewport_id in ("equatorial", "ecliptic") and layers.get("observerMeridian", True):
+        ov: Dict[str, object] = {"segs": segs}
+        ohz = _polyline(sample_great_circle(v_zenith, segs), closed=True)
+        if layers.get("horizonCircle", True):
+            plotter.add_mesh(ohz, color=COLOR_HORIZON, line_width=2.0, opacity=0.8, name="observer_horizon_overlay")
+            export_blocks["observer_horizon_overlay"] = ohz
+            ov["horizon"] = ohz
+        omer = _polyline(sample_great_circle(v_west, segs), closed=True)
+        plotter.add_mesh(omer, color=COLOR_MERIDIAN, line_width=2.0, opacity=0.85, name="observer_meridian_overlay")
+        export_blocks["observer_meridian_overlay"] = omer
+        ov["meridian"] = omer
+        ov["zenith_actor"] = plotter.add_mesh(
+            pv.Sphere(radius=0.016, center=(0.0, 0.0, 0.0)), color=COLOR_HORIZON, name="observer_zenith_pt"
+        )
+        ov["zenith_actor"].SetPosition(*[float(x) for x in v_zenith])  # type: ignore[attr-defined]
+
+        lst_rad0 = math.radians(float(res.time_state.active_lst_deg))
+        v_lst0 = _to_view_frame(vec3(math.cos(lst_rad0), math.sin(lst_rad0), 0.0), "equatorial", view_frame, res)
+        ov["lst_actor"] = plotter.add_mesh(
+            pv.Sphere(radius=0.020, center=(0.0, 0.0, 0.0)), color="#FACC15", name="observer_lst_marker"
+        )
+        ov["lst_actor"].SetPosition(*[float(x) for x in v_lst0])  # type: ignore[attr-defined]
+
+        # Hour circle + hour-angle arc of the selected body (updated in place too)
+        hc0 = _polyline(sample_great_circle(v_ncp, segs), closed=True)
+        plotter.add_mesh(hc0, color="#FACC15", line_width=1.2, opacity=0.55, name="selected_hour_circle")
+        ov["hour_circle"] = hc0
+        arc_n = max(16, segs // 3)
+        ha0 = _polyline(sample_great_circle_arc(v_lst0, _to_view_frame(vec3(1.0, 0.0, 0.0), "equatorial", view_frame, res), arc_n))
+        plotter.add_mesh(ha0, color="#FACC15", line_width=3.0, name="hour_angle_arc")
+        ov["ha_arc"] = ha0
+        ov["arc_n"] = arc_n
+        ov["text"] = plotter.add_text("", position="lower_right", font_size=8, color="#FACC15", name="observer_overlay_text")
+        plotter._kbs_observer_overlay = ov  # type: ignore[attr-defined]
+        update_observer_overlay(plotter, viewport_id, state)
 
     # =========================================================================
     # 3. EQUATORIAL SYSTEM GEOMETRY
@@ -335,16 +451,26 @@ def populate_celestial_scene(
             _add_arrow(plotter, v_ra6, COLOR_EQUATOR, length=0.95, tip_radius=0.020, shaft_radius=0.007, opacity=0.55, name="eq_axis_y")
 
         if layers.get("declinationCircles", True):
-            for dec_deg in (-30.0, 30.0, 60.0):
+            dec_list = (-75.0, -60.0, -45.0, -30.0, -15.0, 15.0, 30.0, 45.0, 60.0, 75.0) if viewport_id == "equatorial" else (-30.0, 30.0, 60.0)
+            for dec_deg in dec_list:
                 sc = _polyline(sample_small_circle(v_ncp, dec_deg * DEG2RAD, segs), closed=True)
-                plotter.add_mesh(sc, color=COLOR_EQUATOR, line_width=1.0, opacity=0.28, name=f"dec_circle_{int(dec_deg)}")
+                op = 0.30 if int(abs(dec_deg)) % 30 == 0 else 0.16
+                plotter.add_mesh(sc, color=COLOR_EQUATOR, line_width=1.0, opacity=op, name=f"dec_circle_{int(dec_deg)}")
 
         if layers.get("raLines", True):
-            for ra_deg in (0.0, 45.0, 90.0, 135.0):
+            # 2-hour RA meridian intervals (every 30 deg = 6 great circles covering 0h..22h)
+            ra_list = (0.0, 30.0, 60.0, 90.0, 120.0, 150.0) if viewport_id == "equatorial" else (0.0, 45.0, 90.0, 135.0)
+            for ra_deg in ra_list:
                 n_loc = vec3(-math.sin(ra_deg * DEG2RAD), math.cos(ra_deg * DEG2RAD), 0.0)
                 n_view = _to_view_frame(n_loc, "equatorial", view_frame, res)
                 rc = _polyline(sample_great_circle(n_view, segs), closed=True)
-                plotter.add_mesh(rc, color=COLOR_EQUATOR, line_width=0.9, opacity=0.22, name=f"ra_line_{int(ra_deg)}")
+                op = 0.28 if int(ra_deg) % 90 == 0 else 0.17
+                plotter.add_mesh(rc, color=COLOR_EQUATOR, line_width=0.9, opacity=op, name=f"ra_line_{int(ra_deg)}")
+            if viewport_id == "equatorial":
+                for hr_lbl in (0, 4, 8, 12, 16, 20):
+                    ang = hr_lbl * 15.0 * DEG2RAD
+                    pt_eq = _to_view_frame(vec3(math.cos(ang), math.sin(ang), 0.0), "equatorial", view_frame, res)
+                    add_label(pt_eq, f"{hr_lbl}h", 1.07)
 
         if layers.get("hourCircles", True) and state.target_enabled:
             n_hc = np.cross(v_ncp, v_target)
@@ -379,16 +505,26 @@ def populate_celestial_scene(
             _add_arrow(plotter, v_ecl90, COLOR_ECLIPTIC, length=0.95, tip_radius=0.020, shaft_radius=0.007, opacity=0.55, name="ecl_axis_y")
 
         if layers.get("eclLatitudeCircles", True):
-            for lat_deg in (-30.0, 30.0):
+            lat_list = (-75.0, -60.0, -45.0, -30.0, -15.0, 15.0, 30.0, 45.0, 60.0, 75.0) if viewport_id == "ecliptic" else (-30.0, 30.0)
+            for lat_deg in lat_list:
                 sc = _polyline(sample_small_circle(v_nep, lat_deg * DEG2RAD, segs), closed=True)
-                plotter.add_mesh(sc, color=COLOR_ECLIPTIC, line_width=1.0, opacity=0.28, name=f"ecl_lat_{int(lat_deg)}")
+                op = 0.30 if int(abs(lat_deg)) % 30 == 0 else 0.16
+                plotter.add_mesh(sc, color=COLOR_ECLIPTIC, line_width=1.0, opacity=op, name=f"ecl_lat_{int(lat_deg)}")
 
         if layers.get("eclLongitudeCircles", True):
-            for lon_deg in (0.0, 45.0, 90.0, 135.0):
+            lon_list = (0.0, 30.0, 60.0, 90.0, 120.0, 150.0) if viewport_id == "ecliptic" else (0.0, 45.0, 90.0, 135.0)
+            for lon_deg in lon_list:
                 n_loc = vec3(-math.sin(lon_deg * DEG2RAD), math.cos(lon_deg * DEG2RAD), 0.0)
                 n_view = _to_view_frame(n_loc, "ecliptic", view_frame, res)
                 lc = _polyline(sample_great_circle(n_view, segs), closed=True)
-                plotter.add_mesh(lc, color=COLOR_ECLIPTIC, line_width=0.9, opacity=0.22, name=f"ecl_lon_{int(lon_deg)}")
+                op = 0.28 if int(lon_deg) % 90 == 0 else 0.17
+                plotter.add_mesh(lc, color=COLOR_ECLIPTIC, line_width=0.9, opacity=op, name=f"ecl_lon_{int(lon_deg)}")
+            if viewport_id == "ecliptic":
+                for ldeg, tag in ((0, "0° Υ"), (90, "90° Sol+"), (180, "180° ♎"), (270, "270° Sol−")):
+                    ang = ldeg * DEG2RAD
+                    pt_ec = _to_view_frame(vec3(math.cos(ang), math.sin(ang), 0.0), "ecliptic", view_frame, res)
+                    plotter.add_mesh(pv.Sphere(radius=0.015, center=tuple(pt_ec)), color="#FBBF24", name=f"ecl_card_{ldeg}")
+                    add_label(pt_ec, tag, 1.09)
 
         if layers.get("obliquityArc", True):
             arc_pts = sample_great_circle_arc(v_ncp, v_nep, max(16, segs // 3)) * 0.62

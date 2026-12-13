@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from kbs.core.ephemeris import CELESTIAL_BODY_CATALOG
+from kbs.core.time_engine import LIVE
 from kbs.state import AppState
 
 EVENT_STYLES: Dict[str, Tuple[str, str]] = {
@@ -109,6 +110,7 @@ class DailyMotionChartPanel(QFrame):
             ("10m", 10.0),
             ("30m", 30.0),
             ("1j", 60.0),
+            ("1 hari", 1440.0),
         ):
             self.cmb_step.addItem(lbl, mins)
         self.cmb_step.setCurrentIndex(4)  # 10m default
@@ -124,6 +126,7 @@ class DailyMotionChartPanel(QFrame):
             ("60×", 60.0),
             ("600×", 600.0),
             ("3600×", 3600.0),
+            ("10000×", 10000.0),
         ):
             self.cmb_speed.addItem(lbl, mult)
         self.cmb_speed.setCurrentIndex(0)  # Real-Time (Live) ready at top!
@@ -139,8 +142,14 @@ class DailyMotionChartPanel(QFrame):
 
         self.cmb_chart_mode = QComboBox()
         self.cmb_chart_mode.setObjectName("ViewportMiniCombo")
-        self.cmb_chart_mode.addItem("Altitude", "altitude")
-        self.cmb_chart_mode.addItem("Azimuth", "azimuth")
+        self.cmb_chart_mode.addItem("Altitude (°)", "altitude")
+        self.cmb_chart_mode.addItem("Azimuth (°)", "azimuth")
+        self.cmb_chart_mode.addItem("Hour Angle (°)", "hour_angle")
+        self.cmb_chart_mode.addItem("Airmass (X)", "airmass")
+        self.cmb_chart_mode.addItem("RA α (jam)", "ra")
+        self.cmb_chart_mode.addItem("Dec δ (°)", "dec")
+        self.cmb_chart_mode.addItem("Ecl Lon λ (°)", "ecl_lon")
+        self.cmb_chart_mode.addItem("Ecl Lat β (°)", "ecl_lat")
         self.cmb_chart_mode.currentIndexChanged.connect(self.refresh_chart)
         top.addWidget(self.cmb_chart_mode)
 
@@ -230,9 +239,8 @@ class DailyMotionChartPanel(QFrame):
         body_row.addWidget(right_frame, 44)
         root.addLayout(body_row, 1)
 
-        # High-precision playback state (supports live real-time clock & exact 1x..3600x without rounding stall!)
-        self._last_tick_mono: float = 0.0
-        self._play_hour_accum: float = 12.0
+        # Playback is driven by the ONE master clock (state.clock): UTC-aware, continuous, date-preserving.
+        self._last_full_refresh_mono: float = 0.0
         self._play_timer = QTimer(self)
         self._play_timer.setInterval(33)
         self._play_timer.timeout.connect(self._play_tick)
@@ -246,61 +254,64 @@ class DailyMotionChartPanel(QFrame):
     def toggle_play_shortcut(self) -> None:
         self.btn_play.setChecked(not self.btn_play.isChecked())
 
+    def _speed_value(self):
+        mode = self.cmb_speed.currentData()
+        return LIVE if mode == "realtime_live" else float(mode or 600.0)
+
     def _on_speed_changed(self) -> None:
+        # Clock re-anchors on speed change so simulated time stays continuous.
+        self.state.clock.set_speed(self._speed_value())
         if self._play_timer.isActive():
             self._configure_timer_for_speed()
 
     def _configure_timer_for_speed(self) -> None:
-        mode = self.cmb_speed.currentData()
-        self._last_tick_mono = time.monotonic()
-        t = self.state.time
-        self._play_hour_accum = t.hour + t.minute / 60.0 + t.second / 3600.0
-        if mode == "realtime_live":
-            self._play_timer.setInterval(500)  # Smooth 2 Hz check for live system clock
-            self._apply_live_clock()
-        elif isinstance(mode, (int, float)) and float(mode) <= 1.0:
-            self._play_timer.setInterval(250)  # Smooth 4 Hz tick for 1x real-time
+        sp = self._speed_value()
+        if sp == LIVE:
+            self._play_timer.setInterval(250)
+        elif float(sp) <= 1.0:
+            self._play_timer.setInterval(100)
         else:
-            self._play_timer.setInterval(33)  # 30 FPS smooth fast-forward
+            self._play_timer.setInterval(33)  # ~30 FPS
 
-    def _apply_live_clock(self) -> None:
-        tz_off = self.state.observer.timezone_offset_hours
-        now_loc = datetime.now(timezone.utc) + timedelta(hours=tz_off)
-        t = self.state.time
-        if (now_loc.year, now_loc.month, now_loc.day) != (t.year, t.month, t.day):
-            # Date changed (crossed midnight) -> full recompute for new day
-            self.state.set_time_now()
-            return
-        h_now = now_loc.hour + now_loc.minute / 60.0 + (now_loc.second + now_loc.microsecond / 1e6) / 3600.0
-        self.state.scrub_local_hour(h_now)
+    def _push_clock_to_state(self) -> None:
+        """Apply the master-clock instant to AppState (shared by all viewports, graphs, tables).
+
+        Same-day ticks use the fast <2 ms in-place VTK update (bodies, labels, Equatorial/Ecliptic
+        observer meridian/horizon/LST/HA overlays). Midnight rollover triggers a full date recompute.
+        """
+        local_naive = self.state.clock.local.replace(tzinfo=None)
+        self.state.apply_local_datetime(local_naive)
 
     def _toggle_play(self, running: bool) -> None:
         self.btn_play.setText("⏸ Pause" if running else "▶ Play")
+        clock = self.state.clock
         if running:
+            t = self.state.time
+            sec = int(t.second)
+            clock.set_local(
+                datetime(t.year, t.month, t.day, t.hour, t.minute, sec, int(round((t.second - sec) * 1e6))),
+                self.state.observer.timezone_offset_hours,
+                as_selected_date=False,
+            )
+            clock.set_speed(self._speed_value())
+            clock.play()
             self._configure_timer_for_speed()
             self._play_timer.start()
         else:
             self._play_timer.stop()
-            t = self.state.time
-            self.state.set_local_hour(t.hour + t.minute / 60.0 + t.second / 3600.0)
+            clock.pause()  # keeps the CURRENT instant (never rewinds to start of day)
+            self._push_clock_to_state()
+            self.state.refresh_result_only()
 
     def _stop_play(self) -> None:
-        self.btn_play.setChecked(False)
         self._play_timer.stop()
+        self.state.clock.stop()
+        if self.btn_play.isChecked():
+            self.btn_play.setChecked(False)
 
     def _play_tick(self) -> None:
-        mode = self.cmb_speed.currentData()
-        if mode == "realtime_live":
-            self._apply_live_clock()
-            return
-
-        now_mono = time.monotonic()
-        dt_real = max(0.0, min(2.0, now_mono - self._last_tick_mono))
-        self._last_tick_mono = now_mono
-
-        mult = float(mode or 600.0)
-        self._play_hour_accum = (self._play_hour_accum + (dt_real * mult) / 3600.0) % 24.0
-        self.state.scrub_local_hour(self._play_hour_accum)
+        self.state.clock.tick()
+        self._push_clock_to_state()
 
     def _step_time(self, sign: int) -> None:
         mins = float(self.cmb_step.currentData() or 10)
@@ -396,7 +407,7 @@ class DailyMotionChartPanel(QFrame):
                 (-18.0, "#6366F1", Qt.DotLine),
             ):
                 self.plot.addItem(pg.InfiniteLine(pos=yv, angle=0, movable=False, pen=pg.mkPen(col, width=1.0, style=style)))
-        else:
+        elif mode == "azimuth":
             self.plot.setYRange(-10, 375, padding=0.02)
             self.plot.setXRange(0, 24, padding=0.01)
             self.plot.setLabel("left", "Az (°)")
@@ -404,6 +415,46 @@ class DailyMotionChartPanel(QFrame):
             self.plot.getAxis("left").setTicks([[(0, "0° U"), (90, "90° T"), (180, "180° S"), (270, "270° B"), (360, "360° U")]])
             for yv in (90.0, 180.0, 270.0):
                 self.plot.addItem(pg.InfiniteLine(pos=yv, angle=0, movable=False, pen=pg.mkPen("#475569", width=0.9, style=Qt.DashLine)))
+        elif mode == "hour_angle":
+            self.plot.setYRange(-190, 190, padding=0.02)
+            self.plot.setXRange(0, 24, padding=0.01)
+            self.plot.setLabel("left", "HA (°)")
+            self.plot.setLabel("bottom", "Waktu Lokal (Jam)")
+            self.plot.getAxis("left").setTicks(None)
+            self.plot.addItem(pg.InfiniteLine(pos=0.0, angle=0, movable=False, pen=pg.mkPen("#FACC15", width=1.0, style=Qt.DashLine)))
+        elif mode == "airmass":
+            self.plot.setYRange(0.9, 10.5, padding=0.02)
+            self.plot.setXRange(0, 24, padding=0.01)
+            self.plot.setLabel("left", "Airmass X")
+            self.plot.setLabel("bottom", "Waktu Lokal (Jam)")
+            self.plot.getAxis("left").setTicks(None)
+            self.plot.addItem(pg.InfiniteLine(pos=1.0, angle=0, movable=False, pen=pg.mkPen("#38BDF8", width=0.9, style=Qt.DashLine)))
+        elif mode == "ra":
+            self.plot.setYRange(-0.5, 24.5, padding=0.02)
+            self.plot.setXRange(0, 24, padding=0.01)
+            self.plot.setLabel("left", "RA α (jam)")
+            self.plot.setLabel("bottom", "Waktu Lokal (Jam)")
+            self.plot.getAxis("left").setTicks(None)
+        elif mode == "dec":
+            self.plot.setYRange(-92, 92, padding=0.02)
+            self.plot.setXRange(0, 24, padding=0.01)
+            self.plot.setLabel("left", "Dec δ (°)")
+            self.plot.setLabel("bottom", "Waktu Lokal (Jam)")
+            self.plot.getAxis("left").setTicks(None)
+            self.plot.addItem(pg.InfiniteLine(pos=0.0, angle=0, movable=False, pen=pg.mkPen("#2DD4BF", width=0.9, style=Qt.DashLine)))
+        elif mode == "ecl_lon":
+            self.plot.setYRange(-10, 370, padding=0.02)
+            self.plot.setXRange(0, 24, padding=0.01)
+            self.plot.setLabel("left", "Ecl λ (°)")
+            self.plot.setLabel("bottom", "Waktu Lokal (Jam)")
+            self.plot.getAxis("left").setTicks(None)
+        else:
+            self.plot.setYRange(-92, 92, padding=0.02)
+            self.plot.setXRange(0, 24, padding=0.01)
+            self.plot.setLabel("left", "Ecl β (°)")
+            self.plot.setLabel("bottom", "Waktu Lokal (Jam)")
+            self.plot.getAxis("left").setTicks(None)
+            self.plot.addItem(pg.InfiniteLine(pos=0.0, angle=0, movable=False, pen=pg.mkPen("#F59E0B", width=0.9, style=Qt.DashLine)))
 
         if focus != "active" and focus in ds.tracks:
             body_ids = [focus]
@@ -433,7 +484,7 @@ class DailyMotionChartPanel(QFrame):
                             txt = pg.TextItem(f"{short_lbl} {ev.time_str[:5]}", color="#F8FAFC" if is_dark else "#0F172A", anchor=(0.5, 1.2))
                             txt.setPos(ev.local_hour, ev.altitude_deg)
                             self.plot.addItem(txt)
-            else:
+            elif mode == "azimuth":
                 az = tr.azimuths_deg.copy()
                 hrs = tr.local_hours.copy()
                 jumps = np.where(np.abs(np.diff(az)) > 180.0)[0]
@@ -441,6 +492,45 @@ class DailyMotionChartPanel(QFrame):
                     az = np.insert(az, jumps + 1, np.nan)
                     hrs = np.insert(hrs, jumps + 1, np.nan)
                 self.plot.plot(hrs, az, pen=pen, name=tr.name_id)
+            elif mode == "hour_angle":
+                # Signed Hour Angle in [-180, +180] deg derived from sidereal rotation & RA
+                ve = tr.v_equatorial
+                ra_deg = (np.degrees(np.arctan2(ve[:, 1], ve[:, 0])) % 360.0)
+                t0 = self.state.result.time_state if self.state.result.valid else None
+                h0 = self.state.time.hour + self.state.time.minute / 60.0 + self.state.time.second / 3600.0
+                lst0 = t0.active_lst_deg if t0 is not None else 0.0
+                lst_arr = (lst0 + (tr.local_hours - h0) * 15.0410686) % 360.0
+                ha = ((lst_arr - ra_deg + 180.0) % 360.0) - 180.0
+                hrs = tr.local_hours.copy()
+                jumps = np.where(np.abs(np.diff(ha)) > 180.0)[0]
+                if len(jumps) > 0:
+                    ha = np.insert(ha, jumps + 1, np.nan)
+                    hrs = np.insert(hrs, jumps + 1, np.nan)
+                self.plot.plot(hrs, ha, pen=pen, name=tr.name_id)
+            elif mode == "airmass":
+                # Kasten & Young (1989) airmass above horizon (h > 1 deg)
+                alt = tr.altitudes_deg
+                z_deg = 90.0 - alt
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    am = 1.0 / (np.cos(np.radians(z_deg)) + 0.50572 * np.power(np.maximum(0.1, 96.07995 - z_deg), -1.6364))
+                am = np.where((alt > 1.0) & (am <= 10.0), am, np.nan)
+                self.plot.plot(tr.local_hours, am, pen=pen, name=tr.name_id)
+            elif mode == "ra":
+                ve = tr.v_equatorial
+                ra_h = (np.degrees(np.arctan2(ve[:, 1], ve[:, 0])) % 360.0) / 15.0
+                self.plot.plot(tr.local_hours, ra_h, pen=pen, name=tr.name_id)
+            elif mode == "dec":
+                ve = tr.v_equatorial
+                dec_d = np.degrees(np.arcsin(np.clip(ve[:, 2], -1.0, 1.0)))
+                self.plot.plot(tr.local_hours, dec_d, pen=pen, name=tr.name_id)
+            elif mode == "ecl_lon":
+                vc = tr.v_ecliptic
+                lon_d = np.degrees(np.arctan2(vc[:, 1], vc[:, 0])) % 360.0
+                self.plot.plot(tr.local_hours, lon_d, pen=pen, name=tr.name_id)
+            else:
+                vc = tr.v_ecliptic
+                lat_d = np.degrees(np.arcsin(np.clip(vc[:, 2], -1.0, 1.0)))
+                self.plot.plot(tr.local_hours, lat_d, pen=pen, name=tr.name_id)
 
         if "Moon" in ds.tracks and "Sun" in body_ids:
             for ev in ds.tracks["Moon"].events:

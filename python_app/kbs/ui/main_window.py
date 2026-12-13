@@ -192,6 +192,7 @@ class MainWindow(QMainWindow):
 
         self.state.status_updated.connect(lambda msg: self.status_bar.showMessage(msg, 6000))
         self.state.calculation_updated.connect(self._update_status_summary)
+        self.state.fast_positions_updated.connect(self._update_status_summary)
         self.state.theme_updated.connect(self._apply_theme)
 
         self._apply_theme(self.state.theme)

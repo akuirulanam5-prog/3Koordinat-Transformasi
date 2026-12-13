@@ -49,6 +49,7 @@ from kbs.visualization.scene_builder import (
     camera_preset_position,
     populate_celestial_scene,
     render_highres_offscreen_rgb,
+    update_observer_overlay,
 )
 
 VIEWPORT_META: Dict[ViewportId, Tuple[str, str, str]] = {
@@ -465,6 +466,8 @@ class SingleViewportCard(QFrame):
 
         if lbl_poly is not None:
             lbl_poly.Modified()
+        if self.viewport_id in ("equatorial", "ecliptic"):
+            update_observer_overlay(self.plotter, self.viewport_id, self.state)
         self.plotter.render()
 
     def rebuild_scene(self) -> None:

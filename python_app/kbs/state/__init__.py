@@ -16,7 +16,13 @@ import numpy as np
 from PySide6.QtCore import QObject, QThreadPool, Signal
 
 from kbs import __app_name__, __version__
-from kbs.core.astronomical_time import ObservationTime, ObserverLocation
+from kbs.core.astronomical_time import (
+    ObservationTime,
+    ObserverLocation,
+    compute_time_state,
+    local_time_to_utc,
+)
+from kbs.core.time_engine import SimulationClock
 from kbs.core.coordinates import (
     AdvancedCorrectionOptions,
     AstronomicalModelMode,
@@ -209,6 +215,9 @@ class AppState(QObject):
             self.location_accuracy_note = ""
 
         self.time: ObservationTime = ObservationTime(2026, 12, 9, 12, 0, 0.0, self.observer.timezone_offset_hours)
+        # Single master simulation clock (UTC-aware). AppState.time stays the engine-facing local representation.
+        self.clock = SimulationClock(local_time_to_utc(self.time), self.observer.timezone_offset_hours, parent=self)
+        self._daily_ready_sig: Optional[Tuple] = None
         self.model_mode: AstronomicalModelMode = "basic"
         self.custom_obliquity_deg: Optional[float] = None
         self.advanced_options: AdvancedCorrectionOptions = AdvancedCorrectionOptions()
@@ -305,6 +314,7 @@ class AppState(QObject):
                 self.advanced_options.refraction.pressure_hpa,
                 self.advanced_options.refraction.temperature_c,
             )
+            self._daily_ready_sig = sig
             return
 
         self._daily_token += 1
@@ -325,6 +335,7 @@ class AppState(QObject):
         if token != self._daily_token:
             return
         self.daily_motion = dataset
+        self._daily_ready_sig = self._daily_key
         self.daily_motion_updated.emit()
 
     def _recompute(self, emit: bool = True, sync_daily: bool = False) -> None:
@@ -362,6 +373,47 @@ class AppState(QObject):
         self.target_updated.emit()
         self.calculation_updated.emit()
 
+    def apply_local_datetime(self, local_dt: datetime) -> bool:
+        """Apply a master-clock instant (naive local wall time). Returns True if the local DATE changed.
+
+        Same date -> fast interpolated path. New date (midnight rollover) -> full exact recompute so
+        events, daily tracks, graph, JD/LST and all viewports move to the new day while Play continues.
+        """
+        t = self.time
+        if (local_dt.year, local_dt.month, local_dt.day) == (t.year, t.month, t.day):
+            self.scrub_local_hour(local_dt.hour + local_dt.minute / 60.0 + (local_dt.second + local_dt.microsecond / 1e6) / 3600.0)
+            return False
+        self.time = ObservationTime(
+            local_dt.year,
+            local_dt.month,
+            local_dt.day,
+            local_dt.hour,
+            local_dt.minute,
+            float(local_dt.second),
+            self.observer.timezone_offset_hours,
+        )
+        self._recompute()
+        return True
+
+    def refresh_result_only(self) -> None:
+        """Recompute frame matrices/time state/readouts for the current time WITHOUT re-running ephemeris.
+
+        Keeps JD/LST, coordinate readouts and frame-dependent geometry (horizon, meridian, RA grid...)
+        in lock-step with the master clock during fast playback.
+        """
+        req = TransformationRequest(
+            source_system=self.source_system,
+            target_system=self.target_system,
+            coords=self.coords,
+            observer=self.observer,
+            time=self.time,
+            model_mode=self.model_mode,
+            custom_obliquity_deg=self.custom_obliquity_deg,
+            advanced_options=self.advanced_options,
+        )
+        self.result = transform_coordinates(req)
+        self.calculation_updated.emit()
+
     def scrub_local_hour(self, hour_float: float) -> None:
         """Ultra-fast (<0.2ms) interpolated update during timeline dragging / playback for 60 FPS smooth 3D motion."""
         h_clamped = max(0.0, min(23.9997, float(hour_float)))
@@ -379,9 +431,15 @@ class AppState(QObject):
             self.observer.timezone_offset_hours,
         )
         ds = self.daily_motion
-        if ds is None or not ds.tracks or not self.bodies:
+        stale = self._daily_ready_sig != self._daily_cache_signature()
+        if ds is None or not ds.tracks or not self.bodies or stale:
+            # Daily dataset belongs to another date (e.g. just after midnight rollover): use exact ephemeris.
             self._recompute()
             return
+
+        ts_fast = compute_time_state(self.time, self.observer, self.model_mode, self.custom_obliquity_deg)
+        if self.result.valid:
+            self.result = replace(self.result, time_state=ts_fast)
 
         updated_bodies = []
         for b in self.bodies:
@@ -413,7 +471,11 @@ class AppState(QObject):
             daz = ((az1 - az0 + 180.0) % 360.0) - 180.0
             az_d = (az0 + alpha * daz) % 360.0
             new_hor = replace(b.horizon, altitude_deg=alt_d, azimuth_deg=az_d, azimuth_south_deg=(az_d + 180.0) % 360.0)
-            updated_bodies.append(replace(b, horizon=new_hor, v_horizon=vh, v_equatorial=veq, v_ecliptic=vecl))
+            ha_deg = (ts_fast.active_lst_deg - b.equatorial.ra_deg) % 360.0
+            new_eq = replace(b.equatorial, hour_angle_deg=ha_deg, hour_angle_hours=ha_deg / 15.0)
+            updated_bodies.append(
+                replace(b, horizon=new_hor, equatorial=new_eq, v_horizon=vh, v_equatorial=veq, v_ecliptic=vecl)
+            )
 
         self.bodies = updated_bodies
         self.fast_positions_updated.emit()

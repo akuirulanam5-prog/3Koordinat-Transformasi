@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada QELHORA dicatat dalam dokumen ini mengikuti Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [2.4.0] — 2026-12-13
+
+### Added
+- **Universal Master `SimulationClock`** (`kbs/core/time_engine/simulation_clock.py`): jam simulasi UTC-aware tunggal bebas drift ($t_{\mathrm{sim}} = t_{\mathrm{anchor}} + \Delta t_{\mathrm{real}} \times S$) dengan **Continuous Playback** melewati tengah malam (`23:59:50 → 00:00:00` otomatis berganti tanggal, bulan, tahun, dan tahun kabisat tanpa reset modulo 24 jam).
+- **Sinkronisasi 4 Viewport In-Place (`< 2 ms`)**: menambahkan *dynamic observer overlay* (lingkaran horizon lokal, meridian lokal, zenit, penanda LST, lingkaran jam & busur *Hour Angle* objek terpilih) pada **Bola Ekuatorial** dan **Bola Ekliptika** yang bergerak real-time tanpa memutar grid inersia secara artifisial.
+- **Grid Referensi Ilmiah Lengkap**: lingkaran altitude `15°–75°` & azimuth `30°` (Horizon), meridian RA `2h` + label `0h..20h` & paralel deklinasi `±15°..±75°` (Ekuatorial), bujur ekliptika `30°` + titik ekuinoks/solstis & paralel lintang `±15°..±75°` (Ekliptika).
+- **Tabel Coordinate Inspector 3-Kerangka + Export CSV**: menampilkan seluruh 10 benda Tata Surya (Horizon, Ekuatorial, Ekliptika) pada satu timestamp sinkron dengan ekspor CSV bermetadata ilmiah.
+- **Grafik Ilmiah Tambahan**: menambahkan mode grafik *Hour Angle (°)*, *Airmass (X)*, *RA α (jam)*, *Dec δ (°)*, *Ecliptic Longitude λ (°)*, dan *Ecliptic Latitude β (°)* yang seluruhnya tersinkron dengan kursor `SimulationClock`.
+
 ## [2.3.2] — 2026-12-10
 
 ### Added

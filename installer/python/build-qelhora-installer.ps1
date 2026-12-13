@@ -4,7 +4,7 @@
 #>
 $ErrorActionPreference = "Stop"
 
-$Version = "2.3.2"
+$Version = "2.4.0"
 $Root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $PyApp = Join-Path $Root "python_app"
 $VenvPy = Join-Path $Root ".venv-kbs310\Scripts\python.exe"
